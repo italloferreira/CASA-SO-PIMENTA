@@ -645,7 +645,13 @@ window.atualizarResumo = function () {
     var desconto = calcularDescontoPix(subtotal);
     total = total - desconto;
     descontoLinha.style.display = '';
-    descontoEl.textContent = '- ' + formatarPreco(desconto);
+    if (temCupomAplicado()) {
+      descontoEl.textContent = 'Não acumula com cupom';
+      descontoEl.style.color = 'var(--cor-cinza-texto-secundario)';
+    } else {
+      descontoEl.textContent = '- ' + formatarPreco(desconto);
+      descontoEl.style.color = 'var(--cor-verde-primario)';
+    }
   } else {
     descontoLinha.style.display = 'none';
   }
@@ -683,8 +689,14 @@ function getPixDiscountRate() {
   return 0.05;
 }
 
-// desconto PIX só sobre os produtos; o frete fica com o valor cheio
+function temCupomAplicado() {
+  return !!(cupomAplicado && cupomAplicado.discount_calculated > 0);
+}
+
+// desconto PIX só sobre os produtos; o frete fica com o valor cheio.
+// Não acumula com cupom: com cupom aplicado, o PIX não dá desconto (mesma regra de server/src/utils/pixDiscount.js)
 function calcularDescontoPix(subtotal) {
+  if (temCupomAplicado()) return 0;
   return Math.round(subtotal * getPixDiscountRate() * 100) / 100;
 }
 

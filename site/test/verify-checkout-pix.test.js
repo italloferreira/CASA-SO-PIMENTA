@@ -16,16 +16,16 @@ function extrairFuncao(nome) {
   return CHECKOUT_JS.slice(inicio, fim + 2);
 }
 
-function montar({ carrinho, frete, metodo, percent }) {
+function montar({ carrinho, frete, metodo, percent, cupom = null }) {
   const ctx = {
     window: { siteSettings: percent === undefined ? null : { pix_discount_percent: String(percent) } },
     getCarrinho: () => carrinho,
     freteSelecionado: frete === null ? null : { valor: frete },
     metodoPagamento: metodo,
-    cupomAplicado: null
+    cupomAplicado: cupom
   };
   vm.createContext(ctx);
-  for (const nome of ['calcularSubtotal', 'getPixDiscountRate', 'calcularDescontoPix', 'getTotalFinal']) {
+  for (const nome of ['calcularSubtotal', 'temCupomAplicado', 'getPixDiscountRate', 'calcularDescontoPix', 'getTotalFinal']) {
     vm.runInContext(extrairFuncao(nome), ctx);
   }
   return ctx;
@@ -50,6 +50,18 @@ test('checkout: usa o percentual configurado no admin', () => {
 test('checkout: retirada (sem frete) continua igual', () => {
   const ctx = montar({ carrinho: [{ valor: '199.90', quantidade: 1 }], frete: null, metodo: 'pix', percent: 5 });
   assert.equal(ctx.getTotalFinal(), 189.9);
+});
+
+test('checkout: com cupom aplicado o desconto PIX não acumula', () => {
+  // produtos 100, cupom 10, frete 30 => 100 - 10 + 30 (sem os 5 do PIX)
+  const ctx = montar({ carrinho: [{ valor: '50', quantidade: 2 }], frete: 30, metodo: 'pix', percent: 5, cupom: { discount_calculated: 10 } });
+  assert.equal(ctx.calcularDescontoPix(ctx.calcularSubtotal()), 0);
+  assert.equal(ctx.getTotalFinal(), 120);
+});
+
+test('checkout: cupom menor que o desconto PIX também cancela o PIX', () => {
+  const ctx = montar({ carrinho: [{ valor: '100', quantidade: 1 }], frete: 0, metodo: 'pix', percent: 5, cupom: { discount_calculated: 2 } });
+  assert.equal(ctx.getTotalFinal(), 98);
 });
 
 test('checkout: nenhum cálculo de PIX aplica o desconto sobre o total com frete', () => {
