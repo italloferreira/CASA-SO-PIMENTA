@@ -21,10 +21,18 @@ test('valores vindos do banco como string (NUMERIC) funcionam', () => {
   assert.equal(r.total, 215.4);
 });
 
-test('cupom e desconto PIX são calculados sobre o subtotal e o frete continua inteiro', () => {
-  // produtos 200, cupom 20, PIX 5% de 200 = 10, frete 15 => 200 - 20 - 10 + 15
+test('com cupom aplicado o desconto PIX não acumula e o frete continua inteiro', () => {
+  // produtos 200, cupom 20, sem desconto PIX, frete 15 => 200 - 20 + 15
   const r = calcularValorPix({ subtotal: 200, delivery_fee: 15, coupon_discount: 20 }, 5);
-  assert.equal(r.total, 185);
+  assert.equal(r.descontoPix, 0);
+  assert.equal(r.total, 195);
+});
+
+test('cupom menor que o desconto PIX também cancela o PIX', () => {
+  // produtos 100, cupom 2 (menor que os 5 do PIX), frete 10 => 100 - 2 + 10
+  const r = calcularValorPix({ subtotal: 100, delivery_fee: 10, coupon_discount: 2 }, 5);
+  assert.equal(r.descontoPix, 0);
+  assert.equal(r.total, 108);
 });
 
 test('descontos nunca deixam os produtos negativos nem mexem no frete', () => {

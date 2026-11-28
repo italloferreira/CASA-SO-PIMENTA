@@ -6,7 +6,8 @@ export function calcularValorPix(order, discountPercent) {
   const cupom = Number(order.coupon_discount) || 0;
   const percent = Number(discountPercent) || 0;
 
-  const descontoPix = percent > 0 ? Math.round(subtotal * percent) / 100 : 0;
+  // desconto do PIX não acumula com cupom: com cupom aplicado, só vale o cupom
+  const descontoPix = percent > 0 && cupom === 0 ? Math.round(subtotal * percent) / 100 : 0;
   const produtos = Math.max(subtotal - cupom - descontoPix, 0);
   const total = Math.round((produtos + frete) * 100) / 100;
 
