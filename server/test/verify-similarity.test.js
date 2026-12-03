@@ -4,7 +4,8 @@ import {
   tokenizarNome,
   separarMarca,
   pontuarSemelhanca,
-  rankearSemelhantes
+  rankearSemelhantes,
+  rankearKitsSemelhantes
 } from '../src/utils/similarity.js';
 
 /* Testes unitários (sem banco) do ranking de produtos semelhantes */
@@ -127,4 +128,55 @@ test('cenário real: categoria pequena busca semelhantes pelo nome em outras cat
   assert.equal(ids[0], 2, 'o outro molho com pimenta é o mais parecido');
   assert.ok(ids.includes(3));
   assert.ok(!ids.includes(4), 'aveia não tem nada a ver com molho');
+});
+
+/* ── Kits semelhantes (mesma pontuação, todos os kits na mesma "categoria") ── */
+
+function kit(id, name, extra = {}) {
+  return { id, name, price: '50.00', image_url: '/k' + id + '.jpg', stock: true, is_active: 1, ...extra };
+}
+
+test('rankearKitsSemelhantes: exclui o próprio kit, inativos e esgotados; todo kit ativo e em estoque é candidato', () => {
+  const base = kit(1, 'Kit Churrasco');
+  const candidatos = [
+    kit(1, 'Kit Churrasco'),
+    kit(2, 'Kit Doces'),
+    kit(3, 'Kit Café', { stock: false }),
+    kit(4, 'Kit Chás', { is_active: 0 }),
+    kit(5, 'Cesta de Natal')
+  ];
+  const ids = rankearKitsSemelhantes(base, candidatos, 8).map((k) => k.id);
+  assert.deepEqual([...ids].sort(), [2, 5], 'sem palavra em comum também entra: todos os kits são da mesma "categoria"');
+});
+
+test('rankearKitsSemelhantes: a palavra "kit" não conta como semelhança; o conteúdo do nome conta', () => {
+  const base = kit(1, 'Kit Churrasco');
+  // sem tirar "kit", os dois empatariam e o id 2 viria primeiro
+  const ids = rankearKitsSemelhantes(base, [kit(2, 'Kit Doces'), kit(3, 'Churrasco Gaúcho')], 8).map((k) => k.id);
+  assert.deepEqual(ids, [3, 2]);
+  const plural = rankearKitsSemelhantes(kit(1, 'Kits de Natal'), [kit(2, 'Kits de Páscoa'), kit(3, 'Ceia de Natal')], 8).map((k) => k.id);
+  assert.deepEqual(plural, [3, 2]);
+});
+
+test('rankearKitsSemelhantes: preço mais próximo desempata; ordem determinística e limite', () => {
+  const base = kit(1, 'Kit A', { price: '50.00' });
+  const candidatos = [kit(4, 'Kit B', { price: '150.00' }), kit(3, 'Kit C', { price: '55.00' }), kit(2, 'Kit D', { price: '55.00' })];
+  assert.deepEqual(rankearKitsSemelhantes(base, candidatos, 8).map((k) => k.id), [2, 3, 4]);
+  assert.deepEqual(rankearKitsSemelhantes(base, [...candidatos].reverse(), 8).map((k) => k.id), [2, 3, 4]);
+  assert.deepEqual(rankearKitsSemelhantes(base, candidatos, 1).map((k) => k.id), [2]);
+  assert.deepEqual(rankearKitsSemelhantes(base, candidatos, 0), []);
+  assert.deepEqual(rankearKitsSemelhantes(base, [], 8), []);
+});
+
+test('rankearKitsSemelhantes devolve só os campos do card do kit', () => {
+  const [k] = rankearKitsSemelhantes(kit(1, 'Kit A'), [kit(2, 'Kit B', { description: 'x', slug: 'kit-b', is_featured: 1 })], 8);
+  assert.deepEqual(Object.keys(k).sort(), ['id', 'image_url', 'name', 'price', 'stock']);
+});
+
+test('rankearKitsSemelhantes não altera o ranking de produtos (mesmos dados, funções separadas)', () => {
+  const base = produto(1, 'Kit Pimenta', { category_id: 7 });
+  const candidatos = [produto(2, 'Kit Sal', { category_id: 9 }), produto(3, 'Pimenta Rosa', { category_id: 7 })];
+  // para produtos, "kit" é uma palavra como outra qualquer e a categoria pesa
+  assert.deepEqual(rankearSemelhantes(base, candidatos, 8).map((p) => p.id), [3, 2]);
+  assert.deepEqual(Object.keys(rankearSemelhantes(base, candidatos, 8)[0]).sort(), ['category_name', 'category_slug', 'compare_price', 'id', 'image_url', 'name', 'price', 'stock']);
 });
