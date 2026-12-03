@@ -475,6 +475,15 @@ main{
     font-size: 6vh;
 }
 
+/* "Pacotes de 100g" ao lado do preço dos kits, no tom do selo "100g" dos produtos a granel */
+.cartao-valor p.unidade-de-medida{
+    padding-left: 10px;
+    color: var(--cor-cinza-texto-secundario);
+    font-size: 13px;
+    font-weight: 500;
+    line-height: 1.2;
+}
+
 .cartao-produtos{
     width: 100%;
     height: 30%;

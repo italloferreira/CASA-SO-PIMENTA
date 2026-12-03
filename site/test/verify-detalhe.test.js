@@ -57,9 +57,10 @@ test('produtos.css estiliza a badge de medida no desktop e no mobile', () => {
   assert.ok(blocosBadge.some(function (b) { return /font-size:\s*12px/.test(b); }), 'badge mobile deve ter font-size 12px');
 });
 
-/* Kits são sempre montados com pacotes de 100g: os scripts que desenham kits definem esse selo uma única vez, numa constante. Fora dela, vale a regra de sempre. */
+/* Kits são sempre montados com pacotes de 100g: os scripts que desenham kits (home e
+   detalhe do kit) definem esse selo uma única vez, numa constante. Fora dela, vale a regra de sempre. */
 const SELO_KIT = "var SELO_PACOTES_KIT = '<p class=\"unidade-de-medida\">Pacotes de 100g</p>';";
-const SCRIPTS_COM_KIT = ['assets/js/detalhe-kit.js'];
+const SCRIPTS_COM_KIT = ['assets/js/home.js', 'assets/js/detalhe-kit.js'];
 
 test('scripts que desenham kits definem o selo "Pacotes de 100g" uma vez e o usam', () => {
   for (const rel of SCRIPTS_COM_KIT) {

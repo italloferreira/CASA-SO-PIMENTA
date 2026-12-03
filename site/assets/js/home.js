@@ -13,6 +13,9 @@ function produtoDisponivel(prod) {
   return !!prod.stock && prod.is_active !== 0;
 }
 
+/* todo kit é montado com pacotes de 100 gramas: o texto vai ao lado do preço, no estilo do selo de medida dos produtos a granel */
+var SELO_PACOTES_KIT = '<p class="unidade-de-medida">Pacotes de 100g</p>';
+
 function renderProductCard(prod) {
   var imgSrc = imgUrl(prod.image_url);
   var venda = precoVenda(prod);
@@ -222,6 +225,10 @@ document.addEventListener('DOMContentLoaded', function () {
     kits.forEach(function (kit) {
       const valorFormatado = Number(kit.price).toFixed(2).replace('.', ',');
       const imgSrc = imgUrl(kit.image_url);
+      // kit esgotado segue o card de produto indisponível: sem link e sem botão de carrinho ativo
+      // (a API recusa o pedido de kit fora de estoque)
+      var disponivel = produtoDisponivel(kit);
+      var link = '/site/pages/kits/detalhe/index.html?id=' + kit.id;
 
       var produtosHtml = '';
       if (kit.items && kit.items.length > 0) {
@@ -230,13 +237,14 @@ document.addEventListener('DOMContentLoaded', function () {
           '</ul></div>';
       }
 
-      html += '<div class="cartao" data-href="/site/pages/kits/detalhe/index.html?id=' + kit.id + '">' +
+      html += '<div class="cartao' + (disponivel ? '' : ' indisponivel') + '"' + (disponivel ? ' data-href="' + link + '"' : '') + '>' +
+        (disponivel ? '' : '<div class="overlay-indisponivel"><span>Indisponível</span></div>') +
         '<img class="cartao-img" src="' + imgSrc + '" alt="' + escH(kit.name) + '" loading="lazy" decoding="async">' +
-        '<h1 class="cartao-h1"><a class="cartao-link" href="/site/pages/kits/detalhe/index.html?id=' + kit.id + '">' + escH(kit.name) + '</a></h1>' +
-        '<div class="cartao-valor"><p>R$</p><h3>' + valorFormatado + '</h3></div>' +
+        '<h1 class="cartao-h1">' + (disponivel ? '<a class="cartao-link" href="' + link + '">' + escH(kit.name) + '</a>' : escH(kit.name)) + '</h1>' +
+        '<div class="cartao-valor"><p>R$</p><h3>' + valorFormatado + '</h3>' + SELO_PACOTES_KIT + '</div>' +
         produtosHtml +
         '<div class = "conteiner-botões-kit">' +
-          '<button class="add-carrinho-botao" data-product-id="' + kit.id + '" data-product-name="' + escH(kit.name) + '" data-product-price="' + kit.price + '" data-product-img="' + imgSrc + '" data-product-type="kit"><img src="/site/imgs/icones/carrinho.png" alt="Adicionar ao carrinho"></button>' +
+          '<button class="add-carrinho-botao"' + (disponivel ? ' data-product-id="' + kit.id + '" data-product-name="' + escH(kit.name) + '" data-product-price="' + kit.price + '" data-product-img="' + imgSrc + '" data-product-type="kit"' : ' disabled') + '><img src="/site/imgs/icones/carrinho.png" alt="Adicionar ao carrinho"></button>' +
         '</div>' +
         '</div>';
     });
