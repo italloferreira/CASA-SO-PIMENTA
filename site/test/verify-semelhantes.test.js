@@ -73,8 +73,11 @@ test('HTML: config.js carrega antes do detalhe.js (o mapa de categorias precisa 
   assert.ok(html.indexOf('/assets/js/config.js') < html.indexOf('/assets/js/detalhe.js'));
 });
 
-test('HTML: a página do kit não ganhou a seção (usa outro script)', () => {
-  assert.ok(!ler('pages/kits/detalhe/index.html').includes('produtos-semelhantes'));
+test('HTML: a página do kit tem a mesma seção, com título e link próprios (testes em verify-kits.test.js)', () => {
+  const main = trechoDoMain('pages/kits/detalhe/index.html');
+  assert.match(main, /<section id="produtos-semelhantes" class="semelhantes" aria-labelledby="semelhantesTitulo" hidden>/);
+  assert.match(main, /<h2 id="semelhantesTitulo">Kits semelhantes<\/h2>/);
+  assert.ok(!ler('pages/kits/detalhe/index.html').includes('/assets/js/detalhe.js'), 'o kit usa o próprio script');
 });
 
 /* ---------------------------------------------------------------- CSS */
