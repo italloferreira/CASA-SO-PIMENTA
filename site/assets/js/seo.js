@@ -77,4 +77,11 @@ window.aplicarSeoItem = function (item) {
     document.head.appendChild(script);
   }
   script.textContent = JSON.stringify(dados);
+
+  // pixels: ViewContent / view_item (o rastreamento.js só envia com o consentimento do visitante)
+  if (typeof window.rastrear === 'function') {
+    window.rastrear('view_item', {
+      itens: [{ id: item.id, tipo: item.tipo, nome: item.nome, preco: item.preco, quantidade: 1, categoria: item.categoria }]
+    });
+  }
 };

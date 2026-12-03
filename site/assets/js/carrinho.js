@@ -70,6 +70,16 @@ function salvarCarrinho(carrinho) {
   localStorage.setItem('carrinho', JSON.stringify(carrinho));
 }
 
+/* pixels: AddToCart / add_to_cart (o rastreamento.js só envia com o consentimento do visitante) */
+function rastrearAdicaoAoCarrinho(item, quantidade) {
+  try {
+    if (typeof window.rastrear !== 'function') return;
+    window.rastrear('add_to_cart', {
+      itens: [{ id: item.id, tipo: item.tipo || 'produto', nome: item.nome, preco: item.valor, quantidade: quantidade }]
+    });
+  } catch (e) { /* o carrinho nunca depende do rastreamento */ }
+}
+
 /* ── Drawer do carrinho ── */
 const abrirCarrinho   = document.getElementById('abrirCarrinho');
 const fecharCarrinho  = document.getElementById('fecharCarrinho');
@@ -168,6 +178,7 @@ window.addCarrinho = function (produto) {
   salvarCarrinho(carrinho);
   renderizarCarrinho();
   atualizarBadgeCarrinho();
+  rastrearAdicaoAoCarrinho(produto, 1);
 };
 
 window.aumentarQuantidade = function (id) {
@@ -294,6 +305,7 @@ window.adicionarAoCarrinhoDetalhe = function () {
   window.salvarCarrinho(carrinho);
   window.renderizarCarrinho();
   window.atualizarBadgeCarrinho();
+  rastrearAdicaoAoCarrinho(produto, qtd);
 
   const btn = document.querySelector('.btn-add-carrinho');
   const textoOriginal = btn.innerHTML;
