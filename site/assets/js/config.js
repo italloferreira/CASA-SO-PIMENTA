@@ -45,6 +45,28 @@ window.MARCAS = [
   { slug: 'mendez', nome: 'Mendez', logo: '/site/imgs/marcas/mendez.webp' }
 ];
 
+/* ===== Rastreamento: pixels de anúncios e mapa de cliques (usado pelo rastreamento.js) =====
+   Cole aqui os IDs das ferramentas, entre as aspas. Campo vazio = ferramenta desligada.
+   Com tudo vazio o site não carrega nenhum rastreador e não mostra o aviso de cookies.
+   Com pelo menos um ID, o site mostra o aviso de cookies (LGPD) e só carrega as ferramentas
+   depois que o visitante clicar em "Aceitar".
+   - metaPixelId: ID do Pixel da Meta (anúncios no Instagram e no Facebook). Só números,
+     ex.: '123456789012345'. Fica no Gerenciador de Eventos da Meta, em "Fontes de dados".
+   - googleTagIds: lista de IDs do Google, cada um entre aspas, separados por vírgula.
+     Google Analytics 4 começa com 'G-' e Google Ads começa com 'AW-'.
+     ex.: ['G-ABC123DEF4'] ou ['G-ABC123DEF4', 'AW-123456789']
+   - googleAdsConversaoCompra: opcional. Conversão de compra do Google Ads no formato
+     'AW-123456789/AbCdEfGhIjK' (ID/rótulo). Deixe vazio se as conversões do Google Ads
+     vierem importadas do Google Analytics.
+   - clarityProjectId: ID do projeto no Microsoft Clarity (mapa de calor e gravações),
+     ex.: 'abcd1234ef'. Fica no Clarity em Settings > Overview (Project ID). */
+window.RASTREAMENTO = {
+  metaPixelId: '',
+  googleTagIds: [],
+  googleAdsConversaoCompra: '',
+  clarityProjectId: ''
+};
+
 /* Troque a URL de producao antes do deploy */
 var API_BASE_URL = (function () {
   var host = window.location.hostname;

@@ -1,0 +1,210 @@
+/* Aviso de cookies (LGPD) e "Preferências de cookies".
+   Criados pelo rastreamento.js, que só carrega este CSS quando há alguma ferramenta configurada
+   em window.RASTREAMENTO (config.js).
+   z-index 95: acima do conteúdo, do cabeçalho (11/100) e do botão do WhatsApp (90), abaixo do
+   carrinho lateral e do menu mobile (999/1000), que o cobrem quando abertos.
+   Computador: canto inferior esquerdo (o direito é do WhatsApp). Celular: largura toda, e o botão
+   do WhatsApp sobe enquanto o aviso estiver aberto (altura em --banner-cookies-altura). */
+
+.banner-cookies {
+    position: fixed;
+    left: max(24px, env(safe-area-inset-left));
+    bottom: max(24px, env(safe-area-inset-bottom));
+    z-index: 95;
+    box-sizing: border-box;
+    /* 24px de margem + 60px do WhatsApp + folga: nunca chega no canto dele */
+    width: min(500px, calc(100vw - 132px));
+    padding: 18px 20px;
+
+    background: var(--cor-branco, #FFFFFF);
+    color: var(--cor-preto, #111111);
+    border: 1px solid var(--cor-cinza-borda, #E4DFDA);
+    border-top: 4px solid var(--cor-vermelho-primario, #A62B26);
+    border-radius: 12px;
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.14);
+
+    font-family: var(--font-principal, 'Poppins', sans-serif);
+    font-size: 14px;
+    line-height: 1.5;
+    text-align: left;
+
+    animation: banner-cookies-entrar 0.25s ease-out;
+}
+
+.banner-cookies[hidden],
+.banner-cookies [hidden] {
+    display: none;
+}
+
+@keyframes banner-cookies-entrar {
+    from { opacity: 0; transform: translateY(12px); }
+    to { opacity: 1; transform: none; }
+}
+
+.banner-cookies-texto,
+.banner-cookies-atual {
+    margin: 0;
+}
+
+/* com o botão de fechar visível, o texto não passa por baixo dele */
+.banner-cookies-fechar:not([hidden]) ~ .banner-cookies-texto {
+    padding-right: 28px;
+}
+
+.banner-cookies-texto a {
+    color: var(--cor-vermelho-primario, #A62B26);
+    font-weight: 600;
+    text-decoration: underline;
+}
+
+.banner-cookies-texto a:hover {
+    color: var(--cor-vermelho-hover, #7E211D);
+}
+
+.banner-cookies-atual {
+    margin-top: 8px;
+    font-size: 13px;
+    color: var(--cor-cinza-texto-secundario, #6B6660);
+}
+
+.banner-cookies-botoes {
+    display: flex;
+    justify-content: flex-end;
+    gap: 10px;
+    margin-top: 14px;
+}
+
+.banner-cookies-botao {
+    flex: 0 1 140px;
+    min-height: 44px;
+    padding: 10px 18px;
+    border: 2px solid var(--cor-vermelho-primario, #A62B26);
+    border-radius: 8px;
+    font-family: inherit;
+    font-size: 15px;
+    font-weight: 600;
+    line-height: 1.2;
+    cursor: pointer;
+    transition: background-color 0.2s ease, color 0.2s ease, border-color 0.2s ease;
+}
+
+.banner-cookies-recusar {
+    background: var(--cor-branco, #FFFFFF);
+    color: var(--cor-vermelho-primario, #A62B26);
+}
+
+.banner-cookies-recusar:hover {
+    background: var(--cor-vermelho-fundo-claro, #FBEAE8);
+}
+
+.banner-cookies-aceitar {
+    background: var(--cor-vermelho-primario, #A62B26);
+    color: var(--cor-branco, #FFFFFF);
+}
+
+.banner-cookies-aceitar:hover {
+    background: var(--cor-vermelho-hover, #7E211D);
+    border-color: var(--cor-vermelho-hover, #7E211D);
+}
+
+.banner-cookies-fechar {
+    position: absolute;
+    top: 6px;
+    right: 6px;
+    width: 36px;
+    height: 36px;
+    padding: 0;
+    border: 0;
+    border-radius: 50%;
+    background: transparent;
+    color: var(--cor-cinza-texto-secundario, #6B6660);
+    font-family: inherit;
+    font-size: 24px;
+    line-height: 1;
+    cursor: pointer;
+}
+
+.banner-cookies-fechar:hover {
+    background: var(--cor-cinza-hover, #F0EDE8);
+    color: var(--cor-preto, #111111);
+}
+
+.banner-cookies-botao:focus-visible,
+.banner-cookies-fechar:focus-visible,
+.banner-cookies-texto a:focus-visible,
+.botao-preferencias-cookies:focus-visible {
+    outline: 3px solid var(--cor-preto, #111111);
+    outline-offset: 2px;
+}
+
+/* carrinho lateral ou menu mobile abertos: o aviso sai da frente */
+body:has(#campoCarrinho.ativo) .banner-cookies,
+body:has(#menuMobile.ativo) .banner-cookies {
+    visibility: hidden;
+}
+
+/* botão "Alterar minhas preferências de cookies" da Política de Privacidade */
+.botao-preferencias-cookies {
+    display: inline-flex;
+    align-items: center;
+    min-height: 44px;
+    margin-top: 6px;
+    padding: 10px 18px;
+    border: 2px solid var(--cor-vermelho-primario, #A62B26);
+    border-radius: 8px;
+    background: var(--cor-branco, #FFFFFF);
+    color: var(--cor-vermelho-primario, #A62B26);
+    font-family: inherit;
+    font-size: 15px;
+    font-weight: 600;
+    cursor: pointer;
+}
+
+.botao-preferencias-cookies:hover {
+    background: var(--cor-vermelho-fundo-claro, #FBEAE8);
+}
+
+.botao-preferencias-cookies[hidden] {
+    display: none;
+}
+
+/* rodapé sem link da política (ex.: página de links da bio) */
+.rodape-preferencias-cookies {
+    margin: 10px 0 0;
+    font-size: 12px;
+    text-align: center;
+}
+
+.rodape-preferencias-cookies a {
+    color: inherit;
+    text-decoration: underline;
+}
+
+@media (max-width: 640px) {
+    .banner-cookies {
+        left: max(12px, env(safe-area-inset-left));
+        right: max(12px, env(safe-area-inset-right));
+        bottom: max(12px, env(safe-area-inset-bottom));
+        width: auto;
+        padding: 14px 16px;
+        font-size: 13px;
+    }
+
+    .banner-cookies-botao {
+        flex: 1 1 0;
+    }
+
+    /* o botão do WhatsApp sobe enquanto o aviso estiver aberto */
+    body.banner-cookies-aberto .whatsapp-flutuante {
+        bottom: calc(var(--banner-cookies-altura, 170px) + max(12px, env(safe-area-inset-bottom)) + 12px);
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .banner-cookies { animation: none; }
+    .banner-cookies-botao { transition: none; }
+}
+
+@media print {
+    .banner-cookies { display: none; }
+}
