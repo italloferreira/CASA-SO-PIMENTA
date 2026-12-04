@@ -1,7 +1,8 @@
 import { MercadoPagoConfig, Payment, WebhookSignatureValidator, InvalidWebhookSignatureError } from 'mercadopago';
 import { pool } from '../database/connection.js';
 import crypto from 'crypto';
-import { calcularValorPix } from '../utils/pixDiscount.js';
+import { calcularValorPagamento, buscarDescontoPixPercent } from '../utils/valorPagamento.js';
+import { formasDoCupom } from '../utils/cupom.js';
 
 function getAccessToken() {
   return process.env.NODE_ENV === 'production'
@@ -49,6 +50,34 @@ async function createOrder(body) {
   return data;
 }
 
+// cupom do pedido, só o que decide onde ele vale. Sem cupom no pedido, null.
+async function buscarCupomDoPedido(order) {
+  if (!order.coupon_id && !order.coupon_code) return null;
+  const result = order.coupon_id
+    ? await pool.query('SELECT id, code, allowed_payment_methods FROM coupons WHERE id = $1', [order.coupon_id])
+    : await pool.query('SELECT id, code, allowed_payment_methods FROM coupons WHERE code = $1', [String(order.coupon_code).toUpperCase()]);
+  // cupom que não existe mais: vale o padrão da coluna (só Pix)
+  return result.rows[0] || { code: order.coupon_code, allowed_payment_methods: null };
+}
+
+/* Valor a cobrar do pedido na forma pedida, decidido ANTES de chamar o Mercado Pago.
+   Sai dos campos originais do pedido (nunca de orders.total). Cupom que não vale nessa forma:
+   o pagamento é recusado com a mensagem do cupom, sem cobrar nem com nem sem o desconto. */
+async function valorParaCobrar(order, forma) {
+  const cupom = await buscarCupomDoPedido(order);
+  const descontoPixPercent = forma === 'pix' ? await buscarDescontoPixPercent(pool) : 0;
+  const valor = calcularValorPagamento(order, forma, { descontoPixPercent, cupom });
+  if (!valor.permitido) {
+    const corpo = { success: false, message: valor.mensagem, error_code: valor.erro };
+    if (valor.erro === 'coupon_payment_method') corpo.allowed_payment_methods = formasDoCupom(cupom);
+    return { recusa: corpo };
+  }
+  if (!(valor.total > 0)) {
+    return { recusa: { success: false, message: 'Valor do pedido é inválido para pagamento.' } };
+  }
+  return { valor };
+}
+
 function traduzirErroMP(err) {
   const data = err.cause?.[0] || err.data || {};
   const raw = data.description || data.message || err.message || '';
@@ -88,9 +117,12 @@ export async function processCard(req, res) {
       return res.status(403).json({ message: 'Acesso negado. Este pedido não pertence ao seu usuário.' });
     }
 
-    if (!Number(order.total) || Number(order.total) <= 0) {
-      return res.status(400).json({ message: 'Valor do pedido é inválido para pagamento.' });
+    const { valor, recusa } = await valorParaCobrar(order, 'cartao');
+    if (recusa) {
+      console.warn('Pagamento com cartão recusado antes do Mercado Pago, pedido #' + orderId + ':', recusa.message);
+      return res.status(400).json(recusa);
     }
+    const amount = valor.total;
 
     const orderItems = await pool.query(
       'SELECT item_name, unit_price, quantity FROM order_items WHERE order_id = $1',
@@ -124,7 +156,7 @@ export async function processCard(req, res) {
     }
 
     const paymentBody = {
-      transaction_amount: Number(order.total),
+      transaction_amount: amount,
       token,
       installments: parseInt(installments),
       payment_method_id: paymentMethodId || undefined,
@@ -182,18 +214,20 @@ export async function processCard(req, res) {
 
     const mpPaymentId = result.id ? String(result.id) : null;
 
+    // total = valor enviado ao Mercado Pago nesta tentativa
     await pool.query(`
       UPDATE orders
       SET payment_status = $1, status = $2, payment_external_id = $3,
-          payment_method = 'cartao', cpf = $4, updated_at = CURRENT_TIMESTAMP
-      WHERE id = $5
-    `, [paymentStatus, orderStatus, mpPaymentId, cpf.replace(/\D/g, ''), orderId]);
+          payment_method = 'cartao', cpf = $4, total = $5, updated_at = CURRENT_TIMESTAMP
+      WHERE id = $6
+    `, [paymentStatus, orderStatus, mpPaymentId, cpf.replace(/\D/g, ''), amount, orderId]);
 
     res.json({
       success: paymentStatus === 'paid',
       status: mpPaymentStatus,
       paymentId: mpPaymentId,
-      statusDetail: mpStatusDetail
+      statusDetail: mpStatusDetail,
+      amount
     });
   } catch (err) {
     console.error('Erro processCard:', err);
@@ -225,12 +259,12 @@ export async function processPix(req, res) {
       return res.status(403).json({ message: 'Acesso negado. Este pedido não pertence ao seu usuário.' });
     }
 
-    const pixSetting = await pool.query("SELECT value FROM settings WHERE key = 'pix_discount_percent'");
-    const pixDiscountPercent = Number(pixSetting.rows[0]?.value) || 0;
-    const orderTotal = Number(order.total);
-    const amount = pixDiscountPercent > 0
-      ? calcularValorPix(order, pixDiscountPercent).total
-      : orderTotal;
+    const { valor, recusa } = await valorParaCobrar(order, 'pix');
+    if (recusa) {
+      console.warn('Pix recusado antes do Mercado Pago, pedido #' + orderId + ':', recusa.message);
+      return res.status(400).json(recusa);
+    }
+    const amount = valor.total;
 
     const result = await createOrder({
       type: 'online',
@@ -257,21 +291,13 @@ export async function processPix(req, res) {
     const mpPaymentId = payment?.id ? String(payment.id) : result.payment_id || String(result.id) || null;
     const mpOrderId = result.id || payment?.order_id || null;
 
-    if (pixDiscountPercent > 0 && amount !== orderTotal) {
-      await pool.query(`
-        UPDATE orders
-        SET payment_status = 'pending', payment_external_id = $1,
-            payment_method = 'pix', cpf = $2, total = $3, updated_at = CURRENT_TIMESTAMP
-        WHERE id = $4
-      `, [mpOrderId, cpf.replace(/\D/g, ''), amount, orderId]);
-    } else {
-      await pool.query(`
-        UPDATE orders
-        SET payment_status = 'pending', payment_external_id = $1,
-            payment_method = 'pix', cpf = $2, updated_at = CURRENT_TIMESTAMP
-        WHERE id = $3
-      `, [mpOrderId, cpf.replace(/\D/g, ''), orderId]);
-    }
+    // total = valor do QR Code (com o desconto Pix, quando houver)
+    await pool.query(`
+      UPDATE orders
+      SET payment_status = 'pending', payment_external_id = $1,
+          payment_method = 'pix', cpf = $2, total = $3, updated_at = CURRENT_TIMESTAMP
+      WHERE id = $4
+    `, [mpOrderId, cpf.replace(/\D/g, ''), amount, orderId]);
 
     res.json({
       success: true,
@@ -279,7 +305,8 @@ export async function processPix(req, res) {
       paymentTransactionId: mpPaymentId,
       qrCode,
       qrCodeBase64,
-      ticketUrl
+      ticketUrl,
+      amount
     });
   } catch (err) {
     console.error('Erro processPix:', err);

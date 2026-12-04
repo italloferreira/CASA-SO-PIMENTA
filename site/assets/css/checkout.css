@@ -1314,6 +1314,45 @@ footer p { font-size: 15px; color: var(--cor-footer-texto);}
   color: var(--cor-cinza-texto-secundario);
 }
 
+/* aviso (não erro): cupom guardado que não vale na forma de pagamento escolhida */
+.cupom-status.aviso {
+  color: #7a5200;
+}
+
+/* ===== AVISO: CUPOM NÃO VALE NA FORMA DE PAGAMENTO ===== */
+.aviso-cupom-pagamento {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  margin-top: 16px;
+  padding: 12px 14px;
+  border: 1px solid #ecd38c;
+  border-radius: 8px;
+  background: #fff8e1;
+  color: #6b4800;
+  font-size: 14px;
+  line-height: 1.4;
+}
+
+.aviso-cupom-pagamento[hidden] {
+  display: none;
+}
+
+.aviso-cupom-pagamento-icone {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: #b7860b;
+  color: var(--cor-branco);
+  font-size: 13px;
+  font-weight: 700;
+  line-height: 1;
+}
+
 /* ===== AVISO DO FORMULÁRIO DE CARTÃO ===== */
 .aviso-cartao {
   display: flex;

@@ -6,7 +6,8 @@ import { getAccessToken } from './melhorEnvioController.js';
 import { calculateCartWeight } from '../utils/cartWeight.js';
 import { getMailFrom } from '../utils/mailFrom.js';
 import { sendMail } from '../utils/mailer.js';
-import { calcularValorPix } from '../utils/pixDiscount.js';
+import { calcularValorPagamento, buscarDescontoPixPercent } from '../utils/valorPagamento.js';
+import { formaPagamentoValida, validarCupom, calcularDescontoCupom, agoraParaCupom, respostaErroCupom } from '../utils/cupom.js';
 import crypto from 'crypto';
 
 function generatePickupCode() {
@@ -114,6 +115,15 @@ export async function createOrder(req, res) {
 
   const effectiveDeliveryType = delivery_type || 'delivery';
 
+  // a forma de pagamento decide se o cupom vale e quanto será cobrado
+  const formaPagamento = payment_method || 'pix';
+  if (!formaPagamentoValida(formaPagamento)) {
+    return res.status(400).json({
+      success: false,
+      message: 'Forma de pagamento inválida. Valores aceitos: pix, cartao.'
+    });
+  }
+
   if (effectiveDeliveryType === 'delivery' && !cep) {
     return res.status(400).json({
       message: 'CEP é obrigatório para entrega.'
@@ -208,54 +218,38 @@ export async function createOrder(req, res) {
     }
     const deliveryFeeValue = serverDeliveryFee;
     const boxAmountValue = Number(box_amount_raw) || 0;
-    let total = subtotal + deliveryFeeValue;
     let couponData = null;
     let couponDiscount = 0;
 
     if (coupon_code) {
-      const couponResult = await client.query('SELECT * FROM coupons WHERE code = $1 FOR UPDATE', [coupon_code.toUpperCase()]);
+      // FOR UPDATE: dois pedidos ao mesmo tempo não passam juntos do limite de usos
+      const couponResult = await client.query('SELECT * FROM coupons WHERE code = $1 FOR UPDATE', [String(coupon_code).toUpperCase()]);
       const coupon = couponResult.rows[0];
 
-      if (!coupon) {
-        throw Object.assign(new Error('Cupom não encontrado.'), { status: 400, success: false });
+      const validacao = validarCupom(coupon, {
+        agora: await agoraParaCupom(client, coupon),
+        subtotal,
+        formaPagamento
+      });
+      if (!validacao.valido) {
+        throw Object.assign(new Error(validacao.mensagem), { status: 400, success: false, cupom: { validacao, coupon } });
       }
 
-      if (!coupon.is_active) {
-        throw Object.assign(new Error('Este cupom está inativo.'), { status: 400, success: false });
-      }
-
-      if (coupon.expires_at) {
-        const expResult = await client.query('SELECT NOW() AS now_ts');
-        const nowTs = expResult.rows[0].now_ts;
-        if (new Date(coupon.expires_at) < nowTs) {
-          throw Object.assign(new Error('Este cupom expirou.'), { status: 400, success: false });
-        }
-      }
-
-      if (coupon.max_uses && coupon.times_used >= coupon.max_uses) {
-        throw Object.assign(new Error('Este cupom atingiu o limite de usos.'), { status: 400, success: false });
-      }
-
-      if (coupon.min_order_amount && subtotal < Number(coupon.min_order_amount)) {
-        throw Object.assign(
-          new Error(`Pedido mínimo de ${Number(coupon.min_order_amount).toFixed(2).replace('.', ',')} para usar este cupom.`),
-          { status: 400, success: false }
-        );
-      }
-
-      if (coupon.discount_type === 'fixed') {
-        couponDiscount = Number(coupon.discount_value);
-        if (couponDiscount > subtotal) couponDiscount = subtotal;
-      } else if (coupon.discount_type === 'percentage') {
-        couponDiscount = (Number(coupon.discount_value) / 100) * subtotal;
-      }
-
-      couponDiscount = Math.round(couponDiscount * 100) / 100;
-      total = total - couponDiscount;
-      if (total < 0) total = 0;
-
-      couponData = { id: coupon.id, code: coupon.code, discount: couponDiscount };
+      couponDiscount = calcularDescontoCupom(coupon, subtotal);
+      couponData = { id: coupon.id, code: coupon.code, discount: couponDiscount, allowed_payment_methods: coupon.allowed_payment_methods };
     }
+
+    // total gravado = valor que será cobrado na forma escolhida (com o desconto Pix, quando houver)
+    const descontoPixPercent = formaPagamento === 'pix' ? await buscarDescontoPixPercent(client) : 0;
+    const valor = calcularValorPagamento(
+      { subtotal, delivery_fee: deliveryFeeValue, coupon_discount: couponDiscount, coupon_code: couponData ? couponData.code : null },
+      formaPagamento,
+      { descontoPixPercent, cupom: couponData }
+    );
+    if (!valor.permitido) {
+      throw Object.assign(new Error(valor.mensagem), { status: 400, success: false });
+    }
+    const total = valor.total;
 
     const orderResult = await client.query(`
       INSERT INTO orders (
@@ -297,7 +291,7 @@ export async function createOrder(req, res) {
       shipping_amount || null,
       boxAmountValue || null,
       notes || null,
-      payment_method || 'pix',
+      formaPagamento,
       couponData ? couponData.id : null,
       couponData ? couponData.code : null,
       couponData ? couponData.discount : 0
@@ -334,6 +328,7 @@ export async function createOrder(req, res) {
       const adminEmailResult = await pool.query(`SELECT value FROM settings WHERE key = 'contact_email'`);
       const adminEmail = adminEmailResult.rows[0]?.value || getMailFrom().email;
 
+      // mesmo valor que será cobrado no Pix/cartão (o e-mail sai antes do pagamento)
       const orderForEmail = {
         id: orderData.id,
         customer_name,
@@ -345,22 +340,11 @@ export async function createOrder(req, res) {
         items: orderItems,
         subtotal: Number(orderData.subtotal),
         delivery_fee: Number(orderData.delivery_fee),
-        total: Number(orderData.total),
+        total: valor.total,
         coupon_code: orderData.coupon_code,
-        coupon_discount: orderData.coupon_discount ? Number(orderData.coupon_discount) : 0,
-        pix_discount: 0
+        coupon_discount: valor.descontoCupom,
+        pix_discount: valor.descontoPix
       };
-
-      // o email sai antes de o PIX ser gerado; mostra o mesmo valor que será cobrado no QR Code
-      if (orderForEmail.payment_method === 'pix') {
-        const pixSetting = await pool.query("SELECT value FROM settings WHERE key = 'pix_discount_percent'");
-        const pixDiscountPercent = Number(pixSetting.rows[0]?.value) || 0;
-        if (pixDiscountPercent > 0) {
-          const pix = calcularValorPix(orderData, pixDiscountPercent);
-          orderForEmail.pix_discount = pix.descontoPix;
-          orderForEmail.total = pix.total;
-        }
-      }
 
       const fromAddr = getMailFrom();
 
@@ -409,6 +393,11 @@ export async function createOrder(req, res) {
     });
   } catch (err) {
     await client.query('ROLLBACK');
+    if (err.cupom) {
+      // cupom recusado: resposta com o motivo (e onde ele vale, quando é a forma de pagamento)
+      console.warn('Pedido recusado pelo cupom:', err.message);
+      return res.status(400).json(respostaErroCupom(err.cupom.validacao, err.cupom.coupon));
+    }
     console.error('Erro ao criar pedido:', err);
     res.status(err.status || 500).json({
       success: err.success !== undefined ? err.success : undefined,

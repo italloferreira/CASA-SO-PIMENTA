@@ -117,6 +117,25 @@
             </div>
           </div>
 
+          <div class="form-group" role="group" aria-labelledby="cupomFormasTitulo" aria-describedby="cupomFormasHint">
+            <span class="form-label" id="cupomFormasTitulo">Vale no pagamento com <span class="form-required" aria-hidden="true">*</span></span>
+            <div class="toggle-group">
+              <label class="toggle-label" for="cupomPagPix">Pix</label>
+              <label class="toggle toggle--success">
+                <input type="checkbox" id="cupomPagPix" value="pix">
+                <span class="toggle-slider" aria-hidden="true"></span>
+              </label>
+            </div>
+            <div class="toggle-group">
+              <label class="toggle-label" for="cupomPagCartao">Cartão de crédito</label>
+              <label class="toggle toggle--success">
+                <input type="checkbox" id="cupomPagCartao" value="cartao">
+                <span class="toggle-slider" aria-hidden="true"></span>
+              </label>
+            </div>
+            <span class="form-hint" id="cupomFormasHint">Nas formas desmarcadas o cupom não dá desconto. Marque pelo menos uma.</span>
+          </div>
+
           <div class="form-group form-group--narrow">
             <label class="form-label" for="cupomExpires">Data de validade</label>
             <input type="date" class="form-input" id="cupomExpires" aria-describedby="cupomExpiresHint">

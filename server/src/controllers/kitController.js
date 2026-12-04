@@ -1,4 +1,5 @@
 import { pool } from '../database/connection.js';
+import { rankearKitsSemelhantes } from '../utils/similarity.js';
 
 export async function listKits(req, res) {
   const { active } = req.query;
@@ -58,6 +59,42 @@ export async function getKitById(req, res) {
     ...kit,
     items: itemsResult.rows
   });
+}
+
+// GET /api/kits/:id/similar?limit=8 — mesmas garantias de /api/products/:id/similar:
+// só kits ativos e em estoque, nunca o próprio kit, kit esgotado também recebe sugestões
+export async function getSimilarKits(req, res) {
+  try {
+    const { id } = req.params;
+
+    // até 9 dígitos: cabe no INTEGER do Postgres
+    if (!/^\d{1,9}$/.test(id)) {
+      return res.status(400).json({ message: 'ID de kit inválido.' });
+    }
+
+    const limite = Math.min(Math.max(parseInt(req.query.limit) || 8, 1), 12);
+
+    const baseResult = await pool.query(`
+      SELECT id, name, price FROM kits WHERE id = $1
+    `, [id]);
+
+    const base = baseResult.rows[0];
+
+    if (!base) {
+      return res.status(404).json({ message: 'Kit não encontrado.' });
+    }
+
+    const candidatos = await pool.query(`
+      SELECT id, name, price, image_url, stock, is_active
+      FROM kits
+      WHERE is_active = 1 AND stock = true AND id <> $1
+    `, [id]);
+
+    res.json({ kits: rankearKitsSemelhantes(base, candidatos.rows, limite) });
+  } catch (err) {
+    console.error('Erro ao buscar kits semelhantes:', err);
+    res.status(500).json({ message: 'Erro ao buscar kits semelhantes.' });
+  }
 }
 
 export async function createKit(req, res) {

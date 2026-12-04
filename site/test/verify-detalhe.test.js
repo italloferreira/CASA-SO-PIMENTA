@@ -57,13 +57,29 @@ test('produtos.css estiliza a badge de medida no desktop e no mobile', () => {
   assert.ok(blocosBadge.some(function (b) { return /font-size:\s*12px/.test(b); }), 'badge mobile deve ter font-size 12px');
 });
 
+/* Kits são sempre montados com pacotes de 100g: os scripts que desenham kits (home, página de kits e
+   detalhe do kit) definem esse selo uma única vez, numa constante. Fora dela, vale a regra de sempre. */
+const SELO_KIT = "var SELO_PACOTES_KIT = '<p class=\"unidade-de-medida\">Pacotes de 100g</p>';";
+const SCRIPTS_COM_KIT = ['assets/js/home.js', 'assets/js/produtos.js', 'assets/js/detalhe-kit.js'];
+
+test('scripts que desenham kits definem o selo "Pacotes de 100g" uma vez e o usam', () => {
+  for (const rel of SCRIPTS_COM_KIT) {
+    const source = readFileSync(path.join(SITE_DIR, rel), 'utf-8');
+    assert.equal(source.split(SELO_KIT).length - 1, 1, rel + ' deve definir SELO_PACOTES_KIT exatamente uma vez');
+    assert.ok((source.match(/SELO_PACOTES_KIT/g) || []).length >= 2, rel + ' deve usar o SELO_PACOTES_KIT');
+    assert.equal((source.match(/Pacotes de 100g/g) || []).length, 1, rel + ': o texto do selo fica só na constante');
+  }
+});
+
 test('nenhum outro script do site hardcoda 100g', () => {
   const jsFiles = iterateJs(path.join(SITE_DIR, 'assets/js'));
   for (const file of jsFiles) {
     const norm = file.replace(/\\/g, '/');
     if (norm.endsWith(DETALHE_JS)) continue;
 
-    const source = readFileSync(file, 'utf-8');
+    let source = readFileSync(file, 'utf-8');
+    // o selo dos kits é a única exceção permitida (conferido no teste acima)
+    if (SCRIPTS_COM_KIT.some((f) => norm.endsWith(f))) source = source.replace(SELO_KIT, '');
 
     if (norm.endsWith(CONFIG_JS)) {
       assert.ok(source.includes('window.CATEGORIAS_GRANEL_100G'), CONFIG_JS + ' deve definir a lista granel');

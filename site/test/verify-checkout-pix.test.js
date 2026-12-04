@@ -22,10 +22,12 @@ function montar({ carrinho, frete, metodo, percent, cupom = null }) {
     getCarrinho: () => carrinho,
     freteSelecionado: frete === null ? null : { valor: frete },
     metodoPagamento: metodo,
-    cupomAplicado: cupom
+    cupomAplicado: cupom,
+    FORMAS_PAGAMENTO: ['pix', 'cartao']
   };
   vm.createContext(ctx);
-  for (const nome of ['calcularSubtotal', 'temCupomAplicado', 'getPixDiscountRate', 'calcularDescontoPix', 'getTotalFinal']) {
+  // cupom x forma de pagamento: temCupomAplicado/getTotalFinal agora passam por cupomNaForma
+  for (const nome of ['calcularSubtotal', 'formasDoCupom', 'cupomNaForma', 'descontoCupomNaForma', 'temCupomAplicado', 'getPixDiscountRate', 'calcularDescontoPix', 'getTotalFinal']) {
     vm.runInContext(extrairFuncao(nome), ctx);
   }
   return ctx;

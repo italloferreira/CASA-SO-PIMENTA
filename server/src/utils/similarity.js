@@ -1,4 +1,4 @@
-// Ranking de produtos semelhantes por conteúdo: categoria, palavras do nome, marca e faixa de preço.
+// Ranking de produtos (e kits) semelhantes por conteúdo: categoria, palavras do nome, marca e faixa de preço.
 // Só entra quem tem relação real com o produto (categoria, palavra ou marca em comum):
 // preço parecido sozinho não torna um produto semelhante.
 
@@ -86,13 +86,51 @@ function campoCard(p) {
   };
 }
 
-// empate é desfeito pelo id para a mesma página sempre mostrar a mesma lista
-export function rankearSemelhantes(base, candidatos, limite) {
+// Só entram itens ativos, em estoque e diferentes do item base.
+// paraPontuar adapta o item para pontuarSemelhanca (produto já vem no formato certo).
+// Empate é desfeito pelo id para a mesma página sempre mostrar a mesma lista.
+function ordenarPorSemelhanca(base, candidatos, limite, paraPontuar) {
+  const basePontuavel = paraPontuar(base);
   return candidatos
     .filter((p) => String(p.id) !== String(base.id) && !!p.stock && Number(p.is_active) === 1)
-    .map((p) => ({ produto: p, ...pontuarSemelhanca(base, p) }))
+    .map((p) => ({ item: p, ...pontuarSemelhanca(basePontuavel, paraPontuar(p)) }))
     .filter((r) => r.relevante)
-    .sort((a, b) => b.pontos - a.pontos || Number(a.produto.id) - Number(b.produto.id))
+    .sort((a, b) => b.pontos - a.pontos || Number(a.item.id) - Number(b.item.id))
     .slice(0, Math.max(0, limite))
-    .map((r) => campoCard(r.produto));
+    .map((r) => r.item);
+}
+
+export function rankearSemelhantes(base, candidatos, limite) {
+  return ordenarPorSemelhanca(base, candidatos, limite, (p) => p).map(campoCard);
+}
+
+/* ── Kits semelhantes ──
+   Mesma pontuação dos produtos, com duas adaptações:
+   - todos os kits contam como da mesma "categoria" (todo kit ativo e em estoque é candidato);
+   - a palavra "kit" sai do nome: está em quase todos e não diz nada sobre o conteúdo. */
+
+const CATEGORIA_KITS = 'kits';
+
+function kitParaPontuar(kit) {
+  return {
+    id: kit.id,
+    name: String(kit.name || '').replace(/\bkits?\b/gi, ' '),
+    price: kit.price,
+    compare_price: null,
+    category_id: CATEGORIA_KITS
+  };
+}
+
+function campoCardKit(k) {
+  return {
+    id: k.id,
+    name: k.name,
+    price: k.price,
+    image_url: k.image_url,
+    stock: k.stock
+  };
+}
+
+export function rankearKitsSemelhantes(base, candidatos, limite) {
+  return ordenarPorSemelhanca(base, candidatos, limite, kitParaPontuar).map(campoCardKit);
 }

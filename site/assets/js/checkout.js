@@ -416,13 +416,14 @@ window.aplicarCupom = function () {
     .then(function (data) {
       if (!data.success) throw new Error(data.message || 'Cupom inválido.');
       cupomAplicado = data.coupon;
+      if (formasDoCupom(cupomAplicado).length === 0) throw new Error(MSG_CUPOM_SEM_FORMA);
       // pagamento online precisa de um valor a cobrar: cupom que zera o total não é aceito
-      if (getTotalFinal() <= 0) throw new Error(MSG_CUPOM_COBRE_TUDO);
-      statusEl.className = 'cupom-status success';
-      statusEl.textContent = 'Cupom aplicado: ' + codigo + ' (' + (data.coupon.discount_type === 'percentage' ? data.coupon.discount_value + '%' : 'R$ ' + Number(data.coupon.discount_value).toFixed(2).replace('.', ',')) + ')';
+      // (nas formas em que o cupom vale, o desconto Pix não acumula: o total é o mesmo em todas)
+      if (totalComCupom(cupomAplicado) <= 0) throw new Error(MSG_CUPOM_COBRE_TUDO);
       input.readOnly = true;
       btn.textContent = 'Remover';
       btn.onclick = removerCupom;
+      // o texto do cupomStatus (aplicado / só no Pix) sai de atualizarAvisoCupom()
       atualizarResumo();
       return true;
     })
@@ -454,6 +455,98 @@ function removerCupom() {
   btn.onclick = aplicarCupom;
   atualizarResumo();
   prepararFormularioCartao();
+}
+
+/* ===== Cupom x forma de pagamento =====
+   O servidor diz em allowed_payment_methods onde o cupom vale (mesma regra de
+   server/src/utils/cupom.js). O cupom fica guardado em cupomAplicado e só dá desconto na forma
+   escolhida se valer nela: trocar Pix <-> cartão liga e desliga o desconto sem digitar de novo,
+   e o pedido no cartão vai sem o cupom que só vale no Pix. */
+var FORMAS_PAGAMENTO = ['pix', 'cartao'];
+var NOME_FORMA_CUPOM = { pix: 'via Pix', cartao: 'com cartão de crédito' };
+var NA_FORMA = { pix: 'No Pix', cartao: 'No cartão' };
+var ROTULO_SO_NA_FORMA = { pix: 'Só no Pix', cartao: 'Só no cartão' };
+var MSG_CUPOM_SEM_FORMA = 'Este cupom não vale para as formas de pagamento do site.';
+
+// formas em que o cupom vale. Backend antigo não manda o campo: lá o cupom valia em todas.
+function formasDoCupom(cupom) {
+  if (!cupom) return [];
+  var lista = cupom.allowed_payment_methods;
+  if (!Array.isArray(lista)) return FORMAS_PAGAMENTO.slice();
+  return FORMAS_PAGAMENTO.filter(function (f) { return lista.indexOf(f) !== -1; });
+}
+
+// cupom aplicado que dá desconto na forma informada (sem forma escolhida ainda: o cupom aplicado)
+function cupomNaForma(forma) {
+  if (!cupomAplicado) return null;
+  var formas = formasDoCupom(cupomAplicado);
+  if (!forma) return formas.length ? cupomAplicado : null;
+  return formas.indexOf(forma) !== -1 ? cupomAplicado : null;
+}
+
+function descontoCupomNaForma(forma) {
+  var cupom = cupomNaForma(forma);
+  return cupom && cupom.discount_calculated > 0 ? Number(cupom.discount_calculated) : 0;
+}
+
+// única forma em que o cupom vale (null se vale em mais de uma)
+function formaUnicaDoCupom(cupom) {
+  var formas = formasDoCupom(cupom);
+  return formas.length === 1 ? formas[0] : null;
+}
+
+// "O cupom PIX10 é válido apenas para pagamento via Pix." (null se vale em todas as formas)
+function restricaoDoCupom(cupom) {
+  var forma = formaUnicaDoCupom(cupom);
+  return forma ? 'O cupom ' + cupom.code + ' é válido apenas para pagamento ' + NOME_FORMA_CUPOM[forma] + '.' : null;
+}
+
+// total com o cupom nas formas em que ele vale (lá o desconto Pix não acumula)
+function totalComCupom(cupom) {
+  var freteValor = freteSelecionado ? freteSelecionado.valor : 0;
+  return calcularSubtotal() + freteValor - (Number(cupom.discount_calculated) || 0);
+}
+
+/* Texto do cupom no resumo e aviso na etapa de pagamento quando o cupom não vale na forma escolhida.
+   Aviso, não erro: o cupom continua guardado e volta sozinho na forma em que vale. */
+function atualizarAvisoCupom() {
+  var statusEl = document.getElementById('cupomStatus');
+  var aviso = document.getElementById('avisoCupomPagamento');
+  var foraDaForma = !!(cupomAplicado && metodoPagamento && !cupomNaForma(metodoPagamento));
+  var restricao = cupomAplicado ? restricaoDoCupom(cupomAplicado) : null;
+
+  if (aviso) {
+    aviso.hidden = !foraDaForma;
+    if (foraDaForma) {
+      document.getElementById('avisoCupomPagamentoTexto').textContent =
+        (restricao || 'O cupom ' + cupomAplicado.code + ' não vale nesta forma de pagamento.') +
+        ' ' + NA_FORMA[metodoPagamento] + ', o total fica sem o desconto do cupom.';
+    }
+  }
+
+  if (!cupomAplicado || !statusEl) return;
+  if (foraDaForma) {
+    statusEl.className = 'cupom-status aviso';
+    statusEl.textContent = restricao || 'O cupom ' + cupomAplicado.code + ' não vale nesta forma de pagamento.';
+    return;
+  }
+  var valor = cupomAplicado.discount_type === 'percentage'
+    ? cupomAplicado.discount_value + '%'
+    : 'R$ ' + Number(cupomAplicado.discount_value).toFixed(2).replace('.', ',');
+  var formaUnica = formaUnicaDoCupom(cupomAplicado);
+  statusEl.className = 'cupom-status success';
+  statusEl.textContent = 'Cupom aplicado: ' + cupomAplicado.code + ' (' + valor + ')' +
+    (formaUnica ? '. Válido apenas para pagamento ' + NOME_FORMA_CUPOM[formaUnica] + '.' : '');
+}
+
+/* O servidor recusou o cupom nesta forma de pagamento (ex.: o admin mudou o cupom com o cliente no
+   checkout). Passa a usar a regra que veio do servidor: o desconto sai da forma em que não vale. */
+function aplicarRecusaDoCupom(dados) {
+  if (!dados || dados.error_code !== 'coupon_payment_method' || !cupomAplicado || !Array.isArray(dados.allowed_payment_methods)) return false;
+  cupomAplicado.allowed_payment_methods = dados.allowed_payment_methods.slice();
+  atualizarResumo();
+  prepararFormularioCartao();
+  return true;
 }
 
 window.selecionarFrete = function (el) {
@@ -656,16 +749,25 @@ window.atualizarResumo = function () {
     descontoLinha.style.display = 'none';
   }
 
-  if (cupomAplicado && cupomAplicado.discount_calculated > 0) {
-    total = total - cupomAplicado.discount_calculated;
+  var descontoCupom = descontoCupomNaForma(metodoPagamento);
+  if (descontoCupom > 0) {
+    total = total - descontoCupom;
     if (total < 0) total = 0;
     cupomLinha.style.display = '';
-    cupomEl.textContent = '- ' + formatarPreco(cupomAplicado.discount_calculated);
+    cupomEl.textContent = '- ' + formatarPreco(descontoCupom);
+    cupomEl.style.color = 'var(--cor-verde-primario)';
+  } else if (cupomAplicado && cupomAplicado.discount_calculated > 0) {
+    // cupom guardado que não vale na forma escolhida: sem desconto, só a indicação de onde vale
+    var formas = formasDoCupom(cupomAplicado);
+    cupomLinha.style.display = '';
+    cupomEl.textContent = formas.length === 1 ? ROTULO_SO_NA_FORMA[formas[0]] : 'Não vale nesta forma';
+    cupomEl.style.color = 'var(--cor-cinza-texto-secundario)';
   } else {
     cupomLinha.style.display = 'none';
   }
 
   document.getElementById('resumoTotal').textContent = formatarPreco(total);
+  atualizarAvisoCupom();
 };
 
 function montarEnderecoCompleto() {
@@ -689,12 +791,13 @@ function getPixDiscountRate() {
   return 0.05;
 }
 
+// cupom que dá desconto na forma de pagamento escolhida
 function temCupomAplicado() {
-  return !!(cupomAplicado && cupomAplicado.discount_calculated > 0);
+  return descontoCupomNaForma(metodoPagamento) > 0;
 }
 
 // desconto PIX só sobre os produtos; o frete fica com o valor cheio.
-// Não acumula com cupom: com cupom aplicado, o PIX não dá desconto (mesma regra de server/src/utils/pixDiscount.js)
+// Não acumula com cupom: com cupom valendo no Pix, o PIX não dá desconto (mesma regra de server/src/utils/valorPagamento.js)
 function calcularDescontoPix(subtotal) {
   if (temCupomAplicado()) return 0;
   return Math.round(subtotal * getPixDiscountRate() * 100) / 100;
@@ -705,8 +808,9 @@ function getTotalFinal() {
   var freteValor = freteSelecionado ? freteSelecionado.valor : 0;
   var total = subtotal + freteValor;
   if (metodoPagamento === 'pix') total = total - calcularDescontoPix(subtotal);
-  if (cupomAplicado && cupomAplicado.discount_calculated > 0) {
-    total = total - cupomAplicado.discount_calculated;
+  var descontoCupom = descontoCupomNaForma(metodoPagamento);
+  if (descontoCupom > 0) {
+    total = total - descontoCupom;
     if (total < 0) total = 0;
   }
   return total;
@@ -767,15 +871,18 @@ function getItensDisponiveis() {
   return carrinho.filter(function (item) { return window.estaDisponivel(item); });
 }
 
-function criarPedidoEProcessarPagamento() {
+/* Dados do pedido na forma de pagamento informada. O cupom só vai junto se valer nela
+   (cupom só Pix nunca vai num pedido no cartão). O servidor recalcula valores; total e notes
+   são informativos. */
+function montarPedido(forma) {
   var carrinho = getItensDisponiveis();
-  if (carrinho.length === 0) { alert('Todos os itens do carrinho estão indisponíveis no momento.'); return; }
-  var itensRemovidos = getCarrinho().length - carrinho.length;
   var subtotal = 0;
   carrinho.forEach(function (item) { subtotal += Number(item.valor) * item.quantidade; });
   var freteValor = freteSelecionado ? freteSelecionado.valor : 0;
+  var cupom = cupomNaForma(forma);
   var total = subtotal + freteValor;
-  if (metodoPagamento === 'pix') total = total - calcularDescontoPix(subtotal);
+  if (forma === 'pix') total = total - calcularDescontoPix(subtotal);
+  if (cupom && cupom.discount_calculated > 0) total = Math.max(total - Number(cupom.discount_calculated), 0);
 
   var items = carrinho.map(function (item) {
     var isKit = item.tipo === 'kit';
@@ -789,71 +896,106 @@ function criarPedidoEProcessarPagamento() {
     };
   });
 
-  var payload = {
-    customer_name: document.getElementById('inputNome').value.trim(),
-    customer_email: document.getElementById('inputEmail').value.trim(),
-    customer_phone: document.getElementById('inputTelefone').value.trim(),
-    cep: deliveryType === 'delivery' ? document.getElementById('inputCep').value.replace(/\D/g, '') : '',
-    address: deliveryType === 'delivery' ? montarEnderecoCompleto() : '',
-    number: deliveryType === 'delivery' ? document.getElementById('inputNumero').value.trim() : '',
-    neighborhood: deliveryType === 'delivery' ? document.getElementById('inputBairro').value.trim() : '',
-    complement: deliveryType === 'delivery' ? document.getElementById('inputComplemento').value.trim() : '',
-    city: deliveryType === 'delivery' ? document.getElementById('inputCidade').value.trim() : '',
-    state: deliveryType === 'delivery' ? document.getElementById('inputEstado').value.trim() : '',
-    delivery_type: deliveryType,
-    subtotal: subtotal,
-    delivery_fee: freteValor,
-    selected_box: freteSelecionado && freteSelecionado.box ? freteSelecionado.box : '',
-    shipping_service: freteSelecionado && freteSelecionado.service ? freteSelecionado.service : '',
-    shipping_amount: deliveryType === 'delivery' ? freteValor : 0,
-    total: total,
-    payment_method: metodoPagamento || 'pix',
-    coupon_code: cupomAplicado ? cupomAplicado.code : null,
-    notes: deliveryType === 'delivery'
-      ? 'M\u00e9todo: ' + (metodoPagamento || '').toUpperCase() + ' | Frete: ' + (freteSelecionado ? freteSelecionado.name + ' (' + freteSelecionado.service + ')' : '\u2014') + (cupomAplicado ? ' | Cupom: ' + cupomAplicado.code : '')
-      : deliveryType === 'negotiate'
-        ? 'M\u00e9todo: ' + (metodoPagamento || '').toUpperCase() + ' | Combinar frete com vendedor' + (cupomAplicado ? ' | Cupom: ' + cupomAplicado.code : '')
-        : 'M\u00e9todo: ' + (metodoPagamento || '').toUpperCase() + ' | Retirada na loja' + (cupomAplicado ? ' | Cupom: ' + cupomAplicado.code : ''),
-    items: items
-  };
+  var metodo = 'M\u00e9todo: ' + forma.toUpperCase();
+  var notaCupom = cupom ? ' | Cupom: ' + cupom.code : '';
 
-  mostrarLoading(true);
-  isSubmitting = true;
-
-  if (itensRemovidos > 0) {
-    var aviso = document.getElementById('checkoutAvisoIndisponivel');
-    if (!aviso) {
-      aviso = document.createElement('div');
-      aviso.id = 'checkoutAvisoIndisponivel';
-      aviso.style.cssText = 'background:#fff3cd;color:#856404;padding:12px;border-radius:6px;margin-bottom:16px;font-size:14px;';
-      var form = document.getElementById('checkoutForm');
-      if (form) form.insertBefore(aviso, form.firstChild);
+  return {
+    itensRemovidos: getCarrinho().length - carrinho.length,
+    payload: {
+      customer_name: document.getElementById('inputNome').value.trim(),
+      customer_email: document.getElementById('inputEmail').value.trim(),
+      customer_phone: document.getElementById('inputTelefone').value.trim(),
+      cep: deliveryType === 'delivery' ? document.getElementById('inputCep').value.replace(/\D/g, '') : '',
+      address: deliveryType === 'delivery' ? montarEnderecoCompleto() : '',
+      number: deliveryType === 'delivery' ? document.getElementById('inputNumero').value.trim() : '',
+      neighborhood: deliveryType === 'delivery' ? document.getElementById('inputBairro').value.trim() : '',
+      complement: deliveryType === 'delivery' ? document.getElementById('inputComplemento').value.trim() : '',
+      city: deliveryType === 'delivery' ? document.getElementById('inputCidade').value.trim() : '',
+      state: deliveryType === 'delivery' ? document.getElementById('inputEstado').value.trim() : '',
+      delivery_type: deliveryType,
+      subtotal: subtotal,
+      delivery_fee: freteValor,
+      selected_box: freteSelecionado && freteSelecionado.box ? freteSelecionado.box : '',
+      shipping_service: freteSelecionado && freteSelecionado.service ? freteSelecionado.service : '',
+      shipping_amount: deliveryType === 'delivery' ? freteValor : 0,
+      total: total,
+      payment_method: forma,
+      coupon_code: cupom ? cupom.code : null,
+      notes: deliveryType === 'delivery'
+        ? metodo + ' | Frete: ' + (freteSelecionado ? freteSelecionado.name + ' (' + freteSelecionado.service + ')' : '\u2014') + notaCupom
+        : deliveryType === 'negotiate'
+          ? metodo + ' | Combinar frete com vendedor' + notaCupom
+          : metodo + ' | Retirada na loja' + notaCupom,
+      items: items
     }
-    aviso.textContent = itensRemovidos + ' produto(s) indisponível(is) foi/foram removido(s) do pedido.';
-  }
+  };
+}
 
-  fetch(API + '/api/orders', {
+/* Um pedido já criado nesta tela só é reaproveitado (nova tentativa de pagamento) se for
+   exatamente o que está na tela: mesma forma de pagamento, cupom, entrega, itens e valores.
+   Mudou algo (trocou Pix <-> cartão, cupom, frete...), cria outro pedido: assim o cartão nunca
+   tenta pagar um pedido feito no Pix com cupom só Pix, nem cobra um valor diferente do da tela. */
+function pedidoReaproveitavel(payload) {
+  return !!(pedidoCriado && pedidoCriado.assinatura === JSON.stringify(payload));
+}
+
+function avisarItensRemovidos(itensRemovidos) {
+  if (itensRemovidos <= 0) return;
+  var aviso = document.getElementById('checkoutAvisoIndisponivel');
+  if (!aviso) {
+    aviso = document.createElement('div');
+    aviso.id = 'checkoutAvisoIndisponivel';
+    aviso.style.cssText = 'background:#fff3cd;color:#856404;padding:12px;border-radius:6px;margin-bottom:16px;font-size:14px;';
+    var form = document.getElementById('checkoutForm');
+    if (form) form.insertBefore(aviso, form.firstChild);
+  }
+  aviso.textContent = itensRemovidos + ' produto(s) indisponível(is) foi/foram removido(s) do pedido.';
+}
+
+/* Cria o pedido (POST /api/orders) ou reaproveita o que já está criado e igual à tela.
+   Recusa do servidor vira erro com os dados da resposta em err.dados. */
+function obterPedido(pedido) {
+  if (pedidoReaproveitavel(pedido.payload)) return Promise.resolve(pedidoCriado);
+  return fetch(API + '/api/orders', {
     method: 'POST',
     headers: Object.assign({ 'Content-Type': 'application/json' }, getAuthHeaders()), credentials: 'include',
-    body: JSON.stringify(payload)
+    body: JSON.stringify(pedido.payload)
   })
     .then(function (r) { return r.json(); })
     .then(function (data) {
-      if (!data.success) throw new Error(data.message || 'Erro ao criar pedido.');
-      pedidoCriado = { id: data.order.id, total: data.order.total };
-      processarPagamentoMetodo();
+      if (!data.success) throw Object.assign(new Error(data.message || 'Erro ao criar pedido.'), { dados: data });
+      pedidoCriado = { id: data.order.id, total: Number(data.order.total), assinatura: JSON.stringify(pedido.payload) };
+      pedidoCriado.compra = dadosDaCompra(pedido.payload); // para o evento de compra (pixels)
+      return pedidoCriado;
+    });
+}
+
+function criarPedidoEProcessarPagamento() {
+  var pedido = montarPedido(metodoPagamento || 'pix');
+  if (pedido.payload.items.length === 0) { alert('Todos os itens do carrinho estão indisponíveis no momento.'); return; }
+
+  mostrarLoading(true);
+  isSubmitting = true;
+  avisarItensRemovidos(pedido.itensRemovidos);
+
+  obterPedido(pedido)
+    .then(function () {
+      // a forma do pedido criado, mesmo que o cliente clique em outra enquanto ele é criado
+      processarPagamentoMetodo(pedido.payload.payment_method);
     })
     .catch(function (err) {
       mostrarLoading(false);
       isSubmitting = false;
+      aplicarRecusaDoCupom(err.dados);
       alert(err.message || 'Erro ao processar pedido. Tente novamente.');
     });
 }
 
-function processarPagamentoMetodo() {
-  if (metodoPagamento === 'pix') {
+function processarPagamentoMetodo(forma) {
+  forma = forma || metodoPagamento;
+  if (forma === 'pix') {
     enviarPagamentoPix();
-  } else if (metodoPagamento === 'cartao') {
+  } else if (forma === 'cartao') {
     console.warn('Cart\u00e3o deve ser processado via cardForm.submit()');
     mostrarLoading(false);
   } else {
@@ -889,13 +1031,17 @@ window.enviarPagamentoCartao = async function (dados) {
         return;
       }
       console.error('Server error:', data);
+      aplicarRecusaDoCupom(data);
       throw new Error(data.message || 'Erro ao processar pagamento.');
     }
 
     if (data.status === 'approved' || data.status === 'processed') {
       localStorage.removeItem('carrinho');
       if (window.atualizarBadgeCarrinho) window.atualizarBadgeCarrinho();
-      mostrarTelaConfirmacao({ metodo: 'cartao', pedidoId: pedidoCriado.id, total: dados.amount, status: data.statusDetail || data.status });
+      // valor que o servidor mandou ao Mercado Pago (backend antigo não devolve: usa o da tela)
+      var valorCobrado = typeof data.amount === 'number' ? data.amount : dados.amount;
+      rastrearCompra(valorCobrado);
+      mostrarTelaConfirmacao({ metodo: 'cartao', pedidoId: pedidoCriado.id, total: valorCobrado, status: data.statusDetail || data.status });
     } else if (data.status === 'in_process' || data.status === 'pending') {
       mostrarLoading(false);
       isSubmitting = false;
@@ -931,6 +1077,7 @@ async function enviarPagamentoPix() {
         redirecionarSessaoExpirada();
         return;
       }
+      aplicarRecusaDoCupom(data);
       throw new Error(data.message || 'Erro ao gerar PIX.');
     }
 
@@ -949,7 +1096,9 @@ async function enviarPagamentoPix() {
       : deliveryType === 'negotiate'
         ? 'Combinar frete com vendedor'
         : montarEnderecoCompleto() + ', ' + document.getElementById('inputCidade').value.trim() + '/' + document.getElementById('inputEstado').value.trim();
-    document.getElementById('confirmacaoTotal').textContent = formatarPreco(getTotalFinal());
+    // valor do QR Code devolvido pelo servidor (backend antigo não devolve: usa o da tela)
+    valorCobradoPix = typeof data.amount === 'number' ? data.amount : getTotalFinal();
+    document.getElementById('confirmacaoTotal').textContent = formatarPreco(typeof data.amount === 'number' ? data.amount : getTotalFinal());
     document.getElementById('confirmacaoPix').style.display = '';
 
     if (data.qrCodeBase64) {
@@ -968,6 +1117,8 @@ async function enviarPagamentoPix() {
     iniciarPollingPix(data.paymentId);
   } catch (e) {
     mostrarLoading(false);
+    // libera nova tentativa: o mesmo pedido é reaproveitado se nada mudou na tela
+    isSubmitting = false;
     alert(e.message || 'Erro ao gerar PIX. Tente novamente.');
   }
 }
@@ -986,6 +1137,7 @@ function iniciarPollingPix(paymentId) {
       if (data.status === 'approved' || data.status === 'processed') {
         clearInterval(pixPollingInterval);
         pixPollingInterval = null;
+        rastrearCompra(valorCobradoPix);
         localStorage.removeItem('carrinho');
         if (window.atualizarBadgeCarrinho) window.atualizarBadgeCarrinho();
         document.getElementById('confirmacaoPagamento').textContent = 'PIX - Pago';
@@ -1266,20 +1418,7 @@ function criarFormularioCartao(total) {
           return;
         }
 
-        if (pedidoCriado) {
-          enviarPagamentoCartao({
-            token: formData.token,
-            installments: formData.installments,
-            paymentMethodId: pmId,
-            issuerId: formData.issuerId,
-            email: email,
-            cpf: cpf,
-            amount: getTotalFinal(),
-            registration_date: dadosPerfil && dadosPerfil.created_at ? dadosPerfil.created_at : ''
-          });
-        } else {
-          criarPedidoESubmeterCartao(formData, email, cpf, pmId);
-        }
+        criarPedidoESubmeterCartao(formData, email, cpf, pmId);
       },
       onFetching: function () {}
     }
@@ -1295,80 +1434,17 @@ function criarFormularioCartao(total) {
   cardFormMountedAmount = total;
 }
 
+/* Cartão: cria o pedido no cartão (ou reaproveita o que já está igual à tela) e envia o pagamento. */
 function criarPedidoESubmeterCartao(formData, email, cpf, pmId) {
-  var carrinho = getItensDisponiveis();
-  if (carrinho.length === 0) { alert('Todos os itens do carrinho estão indisponíveis no momento.'); return; }
-  var itensRemovidos = getCarrinho().length - carrinho.length;
-  var subtotal = 0;
-  carrinho.forEach(function (item) { subtotal += Number(item.valor) * item.quantidade; });
-  var freteValor = freteSelecionado ? freteSelecionado.valor : 0;
-  var total = subtotal + freteValor;
-
-  var items = carrinho.map(function (item) {
-    var isKit = item.tipo === 'kit';
-    return {
-      product_id: isKit ? null : Number(item.id),
-      kit_id: isKit ? Number(item.id) : null,
-      item_name: item.nome,
-      unit_price: Number(item.valor),
-      quantity: item.quantidade,
-      total: Number(item.valor) * item.quantidade
-    };
-  });
-
-  var payload = {
-    customer_name: document.getElementById('inputNome').value.trim(),
-    customer_email: email,
-    customer_phone: document.getElementById('inputTelefone').value.trim(),
-    cep: deliveryType === 'delivery' ? document.getElementById('inputCep').value.replace(/\D/g, '') : '',
-    address: deliveryType === 'delivery' ? montarEnderecoCompleto() : '',
-    number: deliveryType === 'delivery' ? document.getElementById('inputNumero').value.trim() : '',
-    neighborhood: deliveryType === 'delivery' ? document.getElementById('inputBairro').value.trim() : '',
-    complement: deliveryType === 'delivery' ? document.getElementById('inputComplemento').value.trim() : '',
-    city: deliveryType === 'delivery' ? document.getElementById('inputCidade').value.trim() : '',
-    state: deliveryType === 'delivery' ? document.getElementById('inputEstado').value.trim() : '',
-    delivery_type: deliveryType,
-    subtotal: subtotal,
-    delivery_fee: freteValor,
-    selected_box: freteSelecionado && freteSelecionado.box ? freteSelecionado.box : '',
-    shipping_service: freteSelecionado && freteSelecionado.service ? freteSelecionado.service : '',
-    shipping_amount: deliveryType === 'delivery' ? freteValor : 0,
-    total: total,
-    payment_method: 'cartao',
-    coupon_code: cupomAplicado ? cupomAplicado.code : null,
-    notes: deliveryType === 'delivery'
-      ? 'M\u00e9todo: CARTAO | Frete: ' + (freteSelecionado ? freteSelecionado.name + ' (' + freteSelecionado.service + ')' : '\u2014') + (cupomAplicado ? ' | Cupom: ' + cupomAplicado.code : '')
-      : deliveryType === 'negotiate'
-        ? 'M\u00e9todo: CARTAO | Combinar frete com vendedor' + (cupomAplicado ? ' | Cupom: ' + cupomAplicado.code : '')
-        : 'M\u00e9todo: CARTAO | Retirada na loja' + (cupomAplicado ? ' | Cupom: ' + cupomAplicado.code : ''),
-    items: items
-  };
+  var pedido = montarPedido('cartao');
+  if (pedido.payload.items.length === 0) { alert('Todos os itens do carrinho estão indisponíveis no momento.'); return; }
 
   mostrarLoading(true);
   isSubmitting = true;
+  avisarItensRemovidos(pedido.itensRemovidos);
 
-  if (itensRemovidos > 0) {
-    var aviso = document.getElementById('checkoutAvisoIndisponivel');
-    if (!aviso) {
-      aviso = document.createElement('div');
-      aviso.id = 'checkoutAvisoIndisponivel';
-      aviso.style.cssText = 'background:#fff3cd;color:#856404;padding:12px;border-radius:6px;margin-bottom:16px;font-size:14px;';
-      var form = document.getElementById('checkoutForm');
-      if (form) form.insertBefore(aviso, form.firstChild);
-    }
-    aviso.textContent = itensRemovidos + ' produto(s) indisponível(is) foi/foram removido(s) do pedido.';
-  }
-
-  fetch(API + '/api/orders', {
-    method: 'POST',
-    headers: Object.assign({ 'Content-Type': 'application/json' }, getAuthHeaders()), credentials: 'include',
-    body: JSON.stringify(payload)
-  })
-    .then(function (r) { return r.json(); })
-    .then(function (data) {
-      if (!data.success) throw new Error(data.message || 'Erro ao criar pedido.');
-      pedidoCriado = { id: data.order.id, total: data.order.total };
-
+  obterPedido(pedido)
+    .then(function (criado) {
       enviarPagamentoCartao({
         token: formData.token,
         installments: formData.installments,
@@ -1376,15 +1452,64 @@ function criarPedidoESubmeterCartao(formData, email, cpf, pmId) {
         issuerId: formData.issuerId,
         email: email,
         cpf: cpf,
-        amount: Number(data.order.total) || total,
+        amount: Number(criado.total) || pedido.payload.total,
         registration_date: dadosPerfil && dadosPerfil.created_at ? dadosPerfil.created_at : ''
       });
     })
     .catch(function (err) {
       mostrarLoading(false);
       isSubmitting = false;
+      aplicarRecusaDoCupom(err.dados);
       mostrarErroInline(err.message || 'Erro ao criar pedido. Tente novamente.');
     });
+}
+
+/* ===== Rastreamento (pixels: Meta, Google, Clarity) =====
+   window.rastrear vem do rastreamento.js e só envia com o consentimento do visitante.
+   begin_checkout: uma vez, ao abrir o checkout com itens no carrinho.
+   purchase: só com o pagamento APROVADO (cartão approved/processed ou Pix confirmado no polling),
+   com o valor cobrado de fato. Itens, frete e cupom vêm do pedido criado (pedidoCriado.compra,
+   guardado antes de o carrinho ser apagado): o cupom só vai se foi aplicado no pedido (cupom só Pix
+   não vai na compra no cartão). Nenhum dado do cliente vai junto, e o rastreamento.js não repete
+   a compra de um mesmo pedido. O rastreamento nunca interrompe o checkout. */
+var valorCobradoPix = null; // valor do QR Code do Pix, usado quando o pagamento for confirmado
+
+function dadosDaCompra(payload) {
+  return {
+    itens: payload.items.map(function (item) {
+      return {
+        id: item.kit_id || item.product_id,
+        tipo: item.kit_id ? 'kit' : 'produto',
+        nome: item.item_name,
+        preco: item.unit_price,
+        quantidade: item.quantity
+      };
+    }),
+    frete: payload.shipping_amount || 0,
+    cupom: payload.coupon_code || ''
+  };
+}
+
+function rastrearInicioCheckout() {
+  try {
+    if (typeof window.rastrear !== 'function' || !getUsuario()) return;
+    var carrinho = getCarrinho();
+    if (carrinho.length > 0) window.rastrear('begin_checkout', { itens: carrinho });
+  } catch (e) { /* ignora */ }
+}
+
+function rastrearCompra(valorCobrado) {
+  try {
+    if (typeof window.rastrear !== 'function' || !pedidoCriado || !pedidoCriado.compra) return;
+    var compra = pedidoCriado.compra;
+    window.rastrear('purchase', {
+      pedidoId: pedidoCriado.id,
+      valor: valorCobrado,
+      frete: compra.frete,
+      cupom: compra.cupom,
+      itens: compra.itens
+    });
+  } catch (e) { /* ignora */ }
 }
 
 function mostrarWhatsAppConfirmacao() {
@@ -1438,6 +1563,7 @@ document.addEventListener('DOMContentLoaded', function () {
 
   carregarPerfil();
   atualizarResumo();
+  rastrearInicioCheckout();
   inicializarMercadoPago();
   if (typeof window.carregarDisponibilidade === 'function') {
     window.carregarDisponibilidade();

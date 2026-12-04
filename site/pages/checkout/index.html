@@ -453,6 +453,12 @@
 
                 </div>
 
+                <!-- Cupom que não vale na forma escolhida (ex.: cupom só Pix com cartão) -->
+                <div class="aviso-cupom-pagamento" id="avisoCupomPagamento" role="status" aria-live="polite" hidden>
+                  <span class="aviso-cupom-pagamento-icone" aria-hidden="true">!</span>
+                  <span id="avisoCupomPagamentoTexto"></span>
+                </div>
+
                 <!-- PIX detalhes -->
                 <div class="pagamento-detalhes" id="detalhesPix" style="display:none !important;"></div>
 
@@ -643,6 +649,7 @@
   </aside>
 
   <script src="/site/assets/js/config.js"></script>
+  <script defer src="/site/assets/js/rastreamento.js"></script>
   <script src="https://sdk.mercadopago.com/js/v2"></script>
   <script src="/site/assets/js/header.js"></script>
   <script type="module" src="/site/assets/js/carrinho.js"></script>
