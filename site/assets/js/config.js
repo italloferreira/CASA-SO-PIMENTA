@@ -61,10 +61,10 @@ window.MARCAS = [
    - clarityProjectId: ID do projeto no Microsoft Clarity (mapa de calor e gravações),
      ex.: 'abcd1234ef'. Fica no Clarity em Settings > Overview (Project ID). */
 window.RASTREAMENTO = {
-  metaPixelId: '',
-  googleTagIds: [],
+  metaPixelId: '165650165331755',
+  googleTagIds: ['G-RS6PFGM837'],
   googleAdsConversaoCompra: '',
-  clarityProjectId: ''
+  clarityProjectId: 'zntcluwlug'
 };
 
 /* Troque a URL de producao antes do deploy */
