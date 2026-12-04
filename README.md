@@ -320,8 +320,10 @@ Detalhes do schema: `server/src/database/schema.js`
 | POST | `/api/coupons/validate` | Validar cupom (devolve `allowed_payment_methods`; com `payment_method`, confere também a forma) | Usuário |
 | POST | `/api/orders` | Criar pedido | Público/Opcional |
 | GET | `/api/orders/:id` | Detalhes do pedido | Variável |
-| POST | `/api/payments/create-preference` | Preferência Mercado Pago | Público |
-| POST | `/api/payments/webhook` | Webhook Mercado Pago | Público |
+| POST | `/api/payments/process-card` | Pagar o pedido com cartão (Mercado Pago) | Usuário |
+| POST | `/api/payments/process-pix` | Gerar (ou devolver o mesmo) Pix do pedido | Usuário |
+| GET | `/api/payments/status/:paymentId` | Status do pagamento de um pedido do próprio cliente (id numérico do cartão ou `ORD...` do Pix) | Usuário |
+| POST | `/api/payments/webhook` | Webhook Mercado Pago (assinatura obrigatória em produção) | Público |
 | GET/POST/PUT/DELETE | `/api/admin/*` | Rotas administrativas | **Admin** |
 
 > As rotas admin exigem `adminMiddleware`. Consulte `server/src/routes/`.
@@ -378,6 +380,13 @@ Ao hospedar separado, ajuste `API_BASE_URL` em `site/assets/js/config.js` para a
 - **Frontend sem frameworks**: todo o JavaScript é vanilla, sem build step
 - **Cupons por forma de pagamento**: cada cupom tem `allowed_payment_methods` (`pix`, `cartao`; padrão só Pix, marcado no admin). As regras de cupom (ativo, validade, limite de usos, pedido mínimo, forma de pagamento) ficam numa lista em `server/src/utils/cupom.js`: uma regra nova é só mais um item. O valor cobrado em cada forma sai de `server/src/utils/valorPagamento.js`, sempre de subtotal, frete e desconto do cupom (nunca de `orders.total`): no Pix, cupom ou desconto Pix (não acumulam); no cartão, cupom só se ele valer no cartão e nunca desconto Pix. Pedido ou pagamento com cupom que não vale na forma escolhida é recusado com "Este cupom é válido apenas para pagamento via Pix.", antes de chamar o Mercado Pago
 - **Um uso por cliente (regra fixa, todo cupom)**: cada cliente usa cada cupom uma vez só. Mesmo cliente = mesma conta, CPF, e-mail ou telefone (normalizados) de um pedido **pago** com aquele código de cupom; Pix abandonado ou pagamento estornado não contam. Conferido ao validar o cupom, ao criar o pedido e de novo antes de cobrar (`clienteJaUsouCupom` em `server/src/utils/cupom.js`). Recusa: "Você já usou este cupom. Cada cupom pode ser usado uma vez por cliente." O limite total de usos (`max_uses`) continua valendo junto
+- **Travas contra cobrança duplicada** (`server/src/controllers/paymentController.js`; o Mercado Pago fica só em `server/src/services/mercadoPago.js`, que os testes trocam por uma simulação e que recusa a troca em produção). Tudo é conferido **antes** de chamar o Mercado Pago:
+  - pedido já pago responde `409 order_already_paid` (o checkout mostra a confirmação de pago); pedido cancelado, `409 order_cancelled`;
+  - cartão em análise (`in_process`/`pending`) bloqueia nova cobrança no cartão e no Pix (`409 payment_in_review`) até o resultado sair; antes de recusar, o status é consultado no Mercado Pago (caso o webhook tenha se perdido);
+  - uma requisição de pagamento por vez por pedido: trava atômica em `orders.payment_lock_*` (as outras recebem `409 payment_in_progress`), liberada no fim de toda requisição e com validade de 2 minutos caso o processo caia;
+  - cartão: chave de idempotência = pedido + token do cartão (um reenvio da mesma tentativa devolve o mesmo pagamento). Tentativa sem resposta definitiva (tempo esgotado, rede, 5xx) fica marcada em `orders.payment_attempt_key` e a próxima cobrança do pedido procura os pagamentos dele no Mercado Pago antes de cobrar (sem resposta: `503 payment_check_unavailable`, nada é cobrado);
+  - Pix: um QR Code por pedido. Pix pendente, válido e do mesmo valor é devolvido de novo (`reused: true`); vencido, a menos de 5 minutos de vencer ou de outro valor é cancelado no Mercado Pago antes de gerar outro. Vencimento de 1 hora (`transactions.payments[].expiration_time = "PT1H"`). Cartão num pedido com Pix valendo: `409 pix_pending`;
+  - webhook: pagamento aprovado só vira "pago" se o valor conferir com `orders.total` (até R$ 0,01 de diferença). Valor diferente, segundo pagamento do mesmo pedido ou pagamento em pedido cancelado ficam em `orders.payment_review` (id, valor e data, com alerta no log) e aparecem no admin de pedidos ("Conferir pagamento" e o filtro "Pagamento a conferir"). "Pago" nunca volta atrás, aviso de tentativa antiga não mexe no pedido e falha ao processar o aviso responde 500 para o Mercado Pago reenviar
 
 ---
 

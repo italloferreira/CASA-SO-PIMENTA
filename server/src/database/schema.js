@@ -374,6 +374,42 @@ export async function createTables() {
     ALTER TABLE orders ADD COLUMN IF NOT EXISTS coupon_discount NUMERIC(10,2) NOT NULL DEFAULT 0;
   `);
 
+  // Travas contra cobrança duplicada (server/src/controllers/paymentController.js).
+  //   payment_lock_*        trava "processando pagamento": uma requisição por vez chega ao Mercado Pago;
+  //                         expira sozinha se o processo cair no meio
+  //   payment_attempt_key   tentativa no cartão ainda sem resposta definitiva do Mercado Pago
+  //   payment_mp_status     último status informado pelo Mercado Pago (in_process = cartão em análise)
+  //   pix_*                 o Pix atual do pedido (QR Code, valor e vencimento), devolvido de novo
+  //                         enquanto valer; pix_seq muda a cada QR Code novo do mesmo pedido
+  //   payment_review*       pagamento recebido que o admin precisa conferir (valor diferente do
+  //                         pedido, pagamento duplicado ou em pedido cancelado): id, valor e quando
+  await pool.query(`
+    ALTER TABLE orders ADD COLUMN IF NOT EXISTS payment_lock_token TEXT;
+    ALTER TABLE orders ADD COLUMN IF NOT EXISTS payment_lock_until TIMESTAMPTZ;
+    ALTER TABLE orders ADD COLUMN IF NOT EXISTS payment_attempt_key TEXT;
+    ALTER TABLE orders ADD COLUMN IF NOT EXISTS payment_mp_status TEXT;
+    ALTER TABLE orders ADD COLUMN IF NOT EXISTS pix_order_id TEXT;
+    ALTER TABLE orders ADD COLUMN IF NOT EXISTS pix_payment_id TEXT;
+    ALTER TABLE orders ADD COLUMN IF NOT EXISTS pix_qr_code TEXT;
+    ALTER TABLE orders ADD COLUMN IF NOT EXISTS pix_qr_code_base64 TEXT;
+    ALTER TABLE orders ADD COLUMN IF NOT EXISTS pix_ticket_url TEXT;
+    ALTER TABLE orders ADD COLUMN IF NOT EXISTS pix_amount NUMERIC(10,2);
+    ALTER TABLE orders ADD COLUMN IF NOT EXISTS pix_expires_at TIMESTAMPTZ;
+    ALTER TABLE orders ADD COLUMN IF NOT EXISTS pix_seq INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE orders ADD COLUMN IF NOT EXISTS payment_review TEXT;
+    ALTER TABLE orders ADD COLUMN IF NOT EXISTS payment_review_external_id TEXT;
+    ALTER TABLE orders ADD COLUMN IF NOT EXISTS payment_review_amount NUMERIC(10,2);
+    ALTER TABLE orders ADD COLUMN IF NOT EXISTS payment_review_at TIMESTAMPTZ;
+  `);
+
+  // consulta de status do pagamento (polling do Pix) acha o pedido pelo id do Mercado Pago
+  try {
+    await pool.query(`CREATE INDEX IF NOT EXISTS idx_orders_pix_order_id ON orders(pix_order_id) WHERE pix_order_id IS NOT NULL`);
+    await pool.query(`CREATE INDEX IF NOT EXISTS idx_orders_payment_external_id ON orders(payment_external_id) WHERE payment_external_id IS NOT NULL`);
+  } catch (err) {
+    console.error('Aviso: erro ao criar índices de pagamento:', err.message);
+  }
+
   try {
     await pool.query(`
       CREATE TABLE IF NOT EXISTS login_attempts (
