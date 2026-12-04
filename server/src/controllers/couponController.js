@@ -1,4 +1,14 @@
 import { pool } from '../database/connection.js';
+import {
+  FORMAS_PADRAO_CUPOM,
+  formaPagamentoValida,
+  formasDoCupom,
+  normalizarFormasPagamento,
+  validarCupom,
+  calcularDescontoCupom,
+  agoraParaCupom,
+  respostaErroCupom
+} from '../utils/cupom.js';
 
 export async function listCoupons(req, res) {
   try {
@@ -26,7 +36,7 @@ export async function getCouponById(req, res) {
 
 export async function createCoupon(req, res) {
   try {
-    const { code, discount_type, discount_value, min_order_amount, max_uses, expires_at, is_active } = req.body;
+    const { code, discount_type, discount_value, min_order_amount, max_uses, expires_at, is_active, allowed_payment_methods } = req.body;
 
     if (!code || !discount_type || discount_value === undefined || discount_value === null) {
       return res.status(400).json({ success: false, message: 'Código, tipo e valor do desconto são obrigatórios.' });
@@ -44,14 +54,24 @@ export async function createCoupon(req, res) {
       return res.status(400).json({ success: false, message: 'Desconto percentual não pode ser maior que 100%.' });
     }
 
+    // sem a informação, o cupom novo vale só no Pix (mesmo padrão da coluna)
+    let formas = FORMAS_PADRAO_CUPOM;
+    if (allowed_payment_methods !== undefined) {
+      const normalizadas = normalizarFormasPagamento(allowed_payment_methods);
+      if (normalizadas.erro) {
+        return res.status(400).json({ success: false, message: normalizadas.erro });
+      }
+      formas = normalizadas.formas;
+    }
+
     const existing = await pool.query('SELECT id FROM coupons WHERE code = $1', [code.toUpperCase()]);
     if (existing.rows.length > 0) {
       return res.status(409).json({ success: false, message: 'Já existe um cupom com este código.' });
     }
 
     const result = await pool.query(`
-      INSERT INTO coupons (code, discount_type, discount_value, min_order_amount, max_uses, expires_at, is_active)
-      VALUES ($1, $2, $3, $4, $5, $6, $7)
+      INSERT INTO coupons (code, discount_type, discount_value, min_order_amount, max_uses, expires_at, is_active, allowed_payment_methods)
+      VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
       RETURNING *
     `, [
       code.toUpperCase(),
@@ -60,7 +80,8 @@ export async function createCoupon(req, res) {
       min_order_amount || null,
       max_uses || null,
       expires_at || null,
-      is_active !== undefined ? (is_active ? 1 : 0) : 1
+      is_active !== undefined ? (is_active ? 1 : 0) : 1,
+      formas
     ]);
 
     res.status(201).json({ success: true, coupon: result.rows[0] });
@@ -73,7 +94,7 @@ export async function createCoupon(req, res) {
 export async function updateCoupon(req, res) {
   try {
     const { id } = req.params;
-    const { code, discount_type, discount_value, min_order_amount, max_uses, expires_at, is_active } = req.body;
+    const { code, discount_type, discount_value, min_order_amount, max_uses, expires_at, is_active, allowed_payment_methods } = req.body;
 
     const existing = await pool.query('SELECT * FROM coupons WHERE id = $1', [id]);
     if (existing.rows.length === 0) {
@@ -91,6 +112,16 @@ export async function updateCoupon(req, res) {
       return res.status(400).json({ success: false, message: 'Tipo de desconto deve ser "fixed" ou "percentage".' });
     }
 
+    // sem a informação, mantém as formas de pagamento que o cupom já tinha
+    let formas = null;
+    if (allowed_payment_methods !== undefined) {
+      const normalizadas = normalizarFormasPagamento(allowed_payment_methods);
+      if (normalizadas.erro) {
+        return res.status(400).json({ success: false, message: normalizadas.erro });
+      }
+      formas = normalizadas.formas;
+    }
+
     const result = await pool.query(`
       UPDATE coupons
       SET code = COALESCE($1, code),
@@ -100,6 +131,7 @@ export async function updateCoupon(req, res) {
           max_uses = $5,
           expires_at = $6,
           is_active = $7,
+          allowed_payment_methods = COALESCE($9::TEXT[], allowed_payment_methods),
           updated_at = CURRENT_TIMESTAMP
       WHERE id = $8
       RETURNING *
@@ -111,7 +143,8 @@ export async function updateCoupon(req, res) {
       max_uses !== undefined ? max_uses : null,
       expires_at !== undefined ? expires_at : null,
       is_active !== undefined ? (is_active ? 1 : 0) : null,
-      id
+      id,
+      formas
     ]);
 
     res.json({ success: true, coupon: result.rows[0] });
@@ -137,52 +170,33 @@ export async function deleteCoupon(req, res) {
   }
 }
 
+// Validação do checkout. Sem payment_method, confere as regras que não dependem da forma de pagamento
+// e devolve em allowed_payment_methods onde o cupom vale: o checkout liga e desliga o desconto
+// sozinho quando o cliente troca entre Pix e cartão. Com payment_method, confere também essa regra.
 export async function validateCoupon(req, res) {
   try {
-    const { code, subtotal } = req.body;
+    const { code, subtotal, payment_method } = req.body;
 
     if (!code) {
       return res.status(400).json({ success: false, message: 'Código do cupom é obrigatório.' });
     }
 
-    const result = await pool.query('SELECT * FROM coupons WHERE code = $1', [code.toUpperCase()]);
+    if (payment_method !== undefined && payment_method !== null && !formaPagamentoValida(payment_method)) {
+      return res.status(400).json({ success: false, message: 'Forma de pagamento inválida.' });
+    }
+
+    const result = await pool.query('SELECT * FROM coupons WHERE code = $1', [String(code).toUpperCase()]);
     const coupon = result.rows[0];
 
-    if (!coupon) {
-      return res.status(404).json({ success: false, message: 'Cupom não encontrado.' });
-    }
+    const validacao = validarCupom(coupon, {
+      agora: await agoraParaCupom(pool, coupon),
+      subtotal,
+      formaPagamento: payment_method || undefined
+    });
 
-    if (!coupon.is_active) {
-      return res.status(400).json({ success: false, message: 'Este cupom está inativo.' });
-    }
-
-    if (coupon.expires_at) {
-      const nowResult = await pool.query('SELECT NOW() AS now_ts');
-      const nowTs = nowResult.rows[0].now_ts;
-      if (new Date(coupon.expires_at) < nowTs) {
-        return res.status(400).json({ success: false, message: 'Este cupom expirou.' });
-      }
-    }
-
-    if (coupon.max_uses && coupon.times_used >= coupon.max_uses) {
-      return res.status(400).json({ success: false, message: 'Este cupom atingiu o limite de usos.' });
-    }
-
-    if (coupon.min_order_amount && subtotal !== undefined && Number(subtotal) < Number(coupon.min_order_amount)) {
-      return res.status(400).json({
-        success: false,
-        message: `Pedido mínimo de ${Number(coupon.min_order_amount).toFixed(2).replace('.', ',')} para usar este cupom.`
-      });
-    }
-
-    let discountValue = 0;
-    if (coupon.discount_type === 'fixed') {
-      discountValue = Number(coupon.discount_value);
-      if (subtotal !== undefined && discountValue > Number(subtotal)) {
-        discountValue = Number(subtotal);
-      }
-    } else if (coupon.discount_type === 'percentage') {
-      discountValue = (Number(coupon.discount_value) / 100) * (subtotal !== undefined ? Number(subtotal) : 0);
+    if (!validacao.valido) {
+      const status = validacao.erro === 'coupon_not_found' ? 404 : 400;
+      return res.status(status).json(respostaErroCupom(validacao, coupon));
     }
 
     res.json({
@@ -192,8 +206,9 @@ export async function validateCoupon(req, res) {
         code: coupon.code,
         discount_type: coupon.discount_type,
         discount_value: Number(coupon.discount_value),
-        discount_calculated: Math.round(discountValue * 100) / 100,
-        min_order_amount: coupon.min_order_amount ? Number(coupon.min_order_amount) : null
+        discount_calculated: calcularDescontoCupom(coupon, subtotal),
+        min_order_amount: coupon.min_order_amount ? Number(coupon.min_order_amount) : null,
+        allowed_payment_methods: formasDoCupom(coupon)
       }
     });
   } catch (err) {

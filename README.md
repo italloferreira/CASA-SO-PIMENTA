@@ -70,7 +70,7 @@ Mais do que uma loja virtual, o projeto funciona como uma base completa para ven
 - [x] **Meios de pagamento** via **Mercado Pago (Pix/Checkout)**
 - [x] **Acompanhamento de pedidos** (histórico e detalhes)
 - [x] **Minha conta** (dados cadastrais e endereço)
-- [x] **Cupom de desconto** integrado ao checkout
+- [x] **Cupom de desconto** integrado ao checkout, valendo só nas formas de pagamento escolhidas para cada cupom (padrão: só Pix)
 
 ### ⚙️ Área Administrativa
 
@@ -81,7 +81,7 @@ Mais do que uma loja virtual, o projeto funciona como uma base completa para ven
 - [x] **Gerenciamento de banners** para a homepage
 - [x] **Gerenciamento de pedidos** com fluxo de status
 - [x] **Gerenciamento de usuários** (clientes e administradores)
-- [x] **Gerenciamento de cupons** (código, desconto, validade, limite de uso)
+- [x] **Gerenciamento de cupons** (código, desconto, validade, limite de uso, formas de pagamento aceitas)
 - [x] **Configurações do site** (informações, banners, etc.)
 - [x] **Upload de imagens** localmente ou via **Cloudinary**
 
@@ -317,6 +317,7 @@ Detalhes do schema: `server/src/database/schema.js`
 | GET | `/api/kits/:id/similar?limit=8` | Kits semelhantes (máx. 12) | Público |
 | GET | `/api/categories` | Listar categorias | Público |
 | GET/POST/PUT/DELETE | `/api/cart` | Carrinho | Opcional |
+| POST | `/api/coupons/validate` | Validar cupom (devolve `allowed_payment_methods`; com `payment_method`, confere também a forma) | Usuário |
 | POST | `/api/orders` | Criar pedido | Público/Opcional |
 | GET | `/api/orders/:id` | Detalhes do pedido | Variável |
 | POST | `/api/payments/create-preference` | Preferência Mercado Pago | Público |
@@ -375,6 +376,7 @@ Ao hospedar separado, ajuste `API_BASE_URL` em `site/assets/js/config.js` para a
 - **Uploads locais**: `server/uploads/` contém exemplos — em produção, priorize o Cloudinary
 - **Testes**: cobrem verificações básicas e podem ser expandidos
 - **Frontend sem frameworks**: todo o JavaScript é vanilla, sem build step
+- **Cupons por forma de pagamento**: cada cupom tem `allowed_payment_methods` (`pix`, `cartao`; padrão só Pix, marcado no admin). As regras de cupom (ativo, validade, limite de usos, pedido mínimo, forma de pagamento) ficam numa lista em `server/src/utils/cupom.js`: uma regra nova é só mais um item. O valor cobrado em cada forma sai de `server/src/utils/valorPagamento.js`, sempre de subtotal, frete e desconto do cupom (nunca de `orders.total`): no Pix, cupom ou desconto Pix (não acumulam); no cartão, cupom só se ele valer no cartão e nunca desconto Pix. Pedido ou pagamento com cupom que não vale na forma escolhida é recusado com "Este cupom é válido apenas para pagamento via Pix.", antes de chamar o Mercado Pago
 
 ---
 

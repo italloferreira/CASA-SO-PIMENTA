@@ -1,7 +1,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { calcularValorPix } from '../src/utils/pixDiscount.js';
+import { calcularValorPagamento } from '../src/utils/valorPagamento.js';
 import { adminNewOrderEmail, customerOrderConfirmationEmail } from '../src/utils/emailTemplates.js';
+
+// o cálculo do Pix agora sai do cálculo central por forma de pagamento (cupom sem a informação = só Pix)
+const calcularValorPix = (pedido, percent) => calcularValorPagamento(pedido, 'pix', { descontoPixPercent: percent });
 
 test('desconto PIX incide só nos produtos, frete mantém o valor cheio', () => {
   // produtos R$ 100 + frete R$ 30, 5% de desconto => 95 + 30

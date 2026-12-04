@@ -354,6 +354,14 @@ export async function createTables() {
     );
   `);
 
+  // formas de pagamento em que o cupom vale (mesmos valores de orders.payment_method).
+  // Ao criar a coluna, os cupons que já existem ficam só no Pix; o admin libera o cartão por cupom.
+  await pool.query(`
+    ALTER TABLE coupons ADD COLUMN IF NOT EXISTS allowed_payment_methods TEXT[] NOT NULL
+      DEFAULT ARRAY['pix']::TEXT[]
+      CHECK (cardinality(allowed_payment_methods) > 0);
+  `);
+
   await pool.query(`
     ALTER TABLE orders ADD COLUMN IF NOT EXISTS coupon_id INTEGER REFERENCES coupons(id);
   `);
