@@ -21,6 +21,7 @@ import couponRoutes from './routes/couponRoutes.js';
 import settingsRoutes from './routes/settingsRoutes.js';
 import melhorEnvioRoutes from './routes/melhorEnvioRoutes.js';
 import cartRoutes from './routes/cartRoutes.js';
+import cspReportRoutes from './routes/cspReportRoutes.js';
 import { getMpPublicKey } from './controllers/paymentController.js';
 import { getSitemap, getMerchantFeed } from './controllers/seoController.js';
 import { getCatalogo } from './controllers/catalogoController.js';
@@ -49,6 +50,10 @@ function isOriginAllowed(origin) {
 }
 
 app.use(helmet());
+
+// relatórios da Content-Security-Policy do site (vercel.json). Fica antes do CORS e do morgan:
+// o navegador manda de qualquer página (inclusive dos previews) e a rota já resume cada relatório no log
+app.use('/api/csp-report', cspReportRoutes);
 
 app.use(cors({
   origin: function (origin, callback) {
