@@ -2,7 +2,8 @@ import { protectRoute, showToast } from './admin-auth.js';
 import { API_BASE, apiRequest } from '../../../../assets/js/api.js';
 import {
   TIPO_LABELS, escapeHtml, rotuloStatus, statusFinal, precisaCodigo, limparCodigo, mensagemErroRetirada,
-  htmlCelulaStatus, htmlSeletorStatus, htmlSeloFinal, htmlCaixaCodigo
+  htmlCelulaStatus, htmlSeletorStatus, htmlSeloFinal, htmlCaixaCodigo,
+  FILTRO_CONFERENCIA, precisaConferirPagamento, htmlConferenciaPagamento
 } from './pedidos-status.js';
 
 protectRoute();
@@ -53,6 +54,8 @@ function renderOrders() {
       var endDate = new Date(dateEnd + 'T23:59:59');
       if (new Date(o.created_at) > endDate) return false;
     }
+    /* "Pagamento a conferir" não é um status: filtra pelo aviso do servidor */
+    if (statusFilter === FILTRO_CONFERENCIA) return precisaConferirPagamento(o);
     if (statusFilter && o.status !== statusFilter) return false;
     return true;
   });
@@ -274,6 +277,7 @@ function renderDetail(o) {
 
   document.getElementById('orderDetailBody').innerHTML =
     '<div style="display:grid;gap:12px;">' +
+      htmlConferenciaPagamento(o) +
       '<div><strong>Cliente:</strong> ' + escapeHtml(o.customer_name) + '</div>' +
       '<div><strong>E-mail:</strong> ' + escapeHtml(o.customer_email) + '</div>' +
       '<div><strong>Telefone:</strong> ' + (escapeHtml(o.customer_phone) || '—') + ' ' +

@@ -246,3 +246,33 @@
     animation: none;
   }
 }
+
+/* Pagamento a conferir (orders.payment_review): selo na tabela e quadro no drawer */
+.selo-conferencia {
+  white-space: nowrap;
+}
+
+.conferencia-pagamento {
+  background: var(--color-danger-bg);
+  border: 1px solid var(--color-danger);
+  border-radius: 8px;
+  padding: 12px 14px;
+  color: var(--color-text-primary);
+  font-size: var(--font-size-sm);
+  line-height: 1.45;
+}
+
+.conferencia-pagamento .conferencia-titulo {
+  display: block;
+  color: var(--color-danger);
+  margin-bottom: 6px;
+}
+
+.conferencia-pagamento p {
+  margin: 4px 0 0;
+}
+
+.conferencia-pagamento code {
+  font-size: 12px;
+  word-break: break-all;
+}
