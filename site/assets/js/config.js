@@ -64,7 +64,7 @@ window.RASTREAMENTO = {
   metaPixelId: '165650165331755',
   googleTagIds: ['G-RS6PFGM837'],
   googleAdsConversaoCompra: '',
-  clarityProjectId: ''
+  clarityProjectId: 'zntcluwlug'
 };
 
 /* Troque a URL de producao antes do deploy */
