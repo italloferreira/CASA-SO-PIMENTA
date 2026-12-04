@@ -2,7 +2,7 @@ import { MercadoPagoConfig, Payment, WebhookSignatureValidator, InvalidWebhookSi
 import { pool } from '../database/connection.js';
 import crypto from 'crypto';
 import { calcularValorPagamento, buscarDescontoPixPercent } from '../utils/valorPagamento.js';
-import { formasDoCupom } from '../utils/cupom.js';
+import { formasDoCupom, identificarCliente, clienteJaUsouCupom, VALIDACAO_CUPOM_JA_USADO } from '../utils/cupom.js';
 
 function getAccessToken() {
   return process.env.NODE_ENV === 'production'
@@ -63,8 +63,19 @@ async function buscarCupomDoPedido(order) {
 /* Valor a cobrar do pedido na forma pedida, decidido ANTES de chamar o Mercado Pago.
    Sai dos campos originais do pedido (nunca de orders.total). Cupom que não vale nessa forma:
    o pagamento é recusado com a mensagem do cupom, sem cobrar nem com nem sem o desconto. */
-async function valorParaCobrar(order, forma) {
+async function valorParaCobrar(order, forma, cpf) {
   const cupom = await buscarCupomDoPedido(order);
+
+  // um uso por cliente: trava final antes de cobrar (o CPF do pagador só chega aqui)
+  if (cupom) {
+    const cliente = identificarCliente({
+      userId: order.user_id, email: order.customer_email, telefone: order.customer_phone, cpf
+    });
+    if (await clienteJaUsouCupom(pool, cupom, cliente, order.id)) {
+      return { recusa: { success: false, message: VALIDACAO_CUPOM_JA_USADO.mensagem, error_code: VALIDACAO_CUPOM_JA_USADO.erro } };
+    }
+  }
+
   const descontoPixPercent = forma === 'pix' ? await buscarDescontoPixPercent(pool) : 0;
   const valor = calcularValorPagamento(order, forma, { descontoPixPercent, cupom });
   if (!valor.permitido) {
@@ -117,7 +128,7 @@ export async function processCard(req, res) {
       return res.status(403).json({ message: 'Acesso negado. Este pedido não pertence ao seu usuário.' });
     }
 
-    const { valor, recusa } = await valorParaCobrar(order, 'cartao');
+    const { valor, recusa } = await valorParaCobrar(order, 'cartao', cpf);
     if (recusa) {
       console.warn('Pagamento com cartão recusado antes do Mercado Pago, pedido #' + orderId + ':', recusa.message);
       return res.status(400).json(recusa);
@@ -259,7 +270,7 @@ export async function processPix(req, res) {
       return res.status(403).json({ message: 'Acesso negado. Este pedido não pertence ao seu usuário.' });
     }
 
-    const { valor, recusa } = await valorParaCobrar(order, 'pix');
+    const { valor, recusa } = await valorParaCobrar(order, 'pix', cpf);
     if (recusa) {
       console.warn('Pix recusado antes do Mercado Pago, pedido #' + orderId + ':', recusa.message);
       return res.status(400).json(recusa);

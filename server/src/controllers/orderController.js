@@ -7,7 +7,7 @@ import { calculateCartWeight } from '../utils/cartWeight.js';
 import { getMailFrom } from '../utils/mailFrom.js';
 import { sendMail } from '../utils/mailer.js';
 import { calcularValorPagamento, buscarDescontoPixPercent } from '../utils/valorPagamento.js';
-import { formaPagamentoValida, validarCupom, calcularDescontoCupom, agoraParaCupom, respostaErroCupom } from '../utils/cupom.js';
+import { formaPagamentoValida, validarCupom, calcularDescontoCupom, agoraParaCupom, respostaErroCupom, identificarCliente, clienteJaUsouCupom, VALIDACAO_CUPOM_JA_USADO } from '../utils/cupom.js';
 import crypto from 'crypto';
 
 function generatePickupCode() {
@@ -233,6 +233,14 @@ export async function createOrder(req, res) {
       });
       if (!validacao.valido) {
         throw Object.assign(new Error(validacao.mensagem), { status: 400, success: false, cupom: { validacao, coupon } });
+      }
+
+      // um uso por cliente (mesma conta, CPF, e-mail ou telefone de um pedido pago com este cupom)
+      const cliente = identificarCliente({ userId: req.user?.id, email: customer_email, telefone: customer_phone, cpf: req.body.cpf });
+      if (await clienteJaUsouCupom(client, coupon, cliente)) {
+        throw Object.assign(new Error(VALIDACAO_CUPOM_JA_USADO.mensagem), {
+          status: 400, success: false, cupom: { validacao: VALIDACAO_CUPOM_JA_USADO, coupon }
+        });
       }
 
       couponDiscount = calcularDescontoCupom(coupon, subtotal);

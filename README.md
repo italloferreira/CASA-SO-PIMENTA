@@ -70,7 +70,7 @@ Mais do que uma loja virtual, o projeto funciona como uma base completa para ven
 - [x] **Meios de pagamento** via **Mercado Pago (Pix/Checkout)**
 - [x] **Acompanhamento de pedidos** (histórico e detalhes)
 - [x] **Minha conta** (dados cadastrais e endereço)
-- [x] **Cupom de desconto** integrado ao checkout, valendo só nas formas de pagamento escolhidas para cada cupom (padrão: só Pix)
+- [x] **Cupom de desconto** integrado ao checkout, valendo só nas formas de pagamento escolhidas para cada cupom (padrão: só Pix); cada cliente usa cada cupom uma única vez
 
 ### ⚙️ Área Administrativa
 
@@ -377,6 +377,7 @@ Ao hospedar separado, ajuste `API_BASE_URL` em `site/assets/js/config.js` para a
 - **Testes**: cobrem verificações básicas e podem ser expandidos
 - **Frontend sem frameworks**: todo o JavaScript é vanilla, sem build step
 - **Cupons por forma de pagamento**: cada cupom tem `allowed_payment_methods` (`pix`, `cartao`; padrão só Pix, marcado no admin). As regras de cupom (ativo, validade, limite de usos, pedido mínimo, forma de pagamento) ficam numa lista em `server/src/utils/cupom.js`: uma regra nova é só mais um item. O valor cobrado em cada forma sai de `server/src/utils/valorPagamento.js`, sempre de subtotal, frete e desconto do cupom (nunca de `orders.total`): no Pix, cupom ou desconto Pix (não acumulam); no cartão, cupom só se ele valer no cartão e nunca desconto Pix. Pedido ou pagamento com cupom que não vale na forma escolhida é recusado com "Este cupom é válido apenas para pagamento via Pix.", antes de chamar o Mercado Pago
+- **Um uso por cliente (regra fixa, todo cupom)**: cada cliente usa cada cupom uma vez só. Mesmo cliente = mesma conta, CPF, e-mail ou telefone (normalizados) de um pedido **pago** com aquele código de cupom; Pix abandonado ou pagamento estornado não contam. Conferido ao validar o cupom, ao criar o pedido e de novo antes de cobrar (`clienteJaUsouCupom` em `server/src/utils/cupom.js`). Recusa: "Você já usou este cupom. Cada cupom pode ser usado uma vez por cliente." O limite total de usos (`max_uses`) continua valendo junto
 
 ---
 

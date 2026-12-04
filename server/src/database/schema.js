@@ -409,6 +409,7 @@ export async function createTables() {
   try {
     await pool.query(`CREATE INDEX IF NOT EXISTS idx_orders_status ON orders(status)`);
     await pool.query(`CREATE INDEX IF NOT EXISTS idx_orders_user_id ON orders(user_id)`);
+    await pool.query(`CREATE INDEX IF NOT EXISTS idx_orders_coupon_id ON orders(coupon_id)`);
     await pool.query(`CREATE INDEX IF NOT EXISTS idx_orders_created_at ON orders(created_at)`);
     await pool.query(`CREATE INDEX IF NOT EXISTS idx_products_category_id ON products(category_id)`);
     await pool.query(`CREATE INDEX IF NOT EXISTS idx_product_images_product_id ON product_images(product_id)`);
