@@ -34,8 +34,66 @@ document.addEventListener('DOMContentLoaded', function () {
   var termoAtual = '';
   var buscaId = 0;
 
+  /* Página de kits: os kits da loja ficam na tabela kits (/api/kits, os mesmos da home) e abrem o
+     detalhe do kit. São poucos e vêm numa resposta só, em paralelo à 1ª página de produtos; aparecem
+     antes dos produtos que estiverem cadastrados na categoria "kits". Nas outras categorias nada disso roda. */
+  var paginaDeKits = categoria === 'kits';
+  var kitsDaLoja = [];
+  var kitsCarregados = paginaDeKits ? buscarKitsDaLoja() : null;
+
+  // todo kit é montado com pacotes de 100 gramas (mesmo texto da home e do detalhe do kit)
+  var SELO_PACOTES_KIT = '<p class="unidade-de-medida">Pacotes de 100g</p>';
+
   function estaDisponivel(produto) {
     return !!produto.stock && produto.is_active !== 0;
+  }
+
+  function escaparTexto(s) {
+    if (window.escapeHtml) return window.escapeHtml(s);
+    return s == null ? '' : String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#039;');
+  }
+
+  // falha nos kits não trava a página: fica só com os produtos da categoria
+  function buscarKitsDaLoja() {
+    return fetch(API_BASE + '/api/kits?active=true')
+      .then(function (r) {
+        if (!r.ok) throw new Error('HTTP ' + r.status);
+        return r.json();
+      })
+      .then(function (kits) {
+        kitsDaLoja = Array.isArray(kits) ? kits.filter(function (k) { return k && k.id != null && k.name; }) : [];
+      })
+      .catch(function () { kitsDaLoja = []; });
+  }
+
+  // na página de kits, a tela só é desenhada depois que os kits da loja chegaram (ou falharam)
+  function esperarKits(promessa) {
+    if (!kitsCarregados) return promessa;
+    return promessa.then(
+      function (dados) { return kitsCarregados.then(function () { return dados; }); },
+      function (erro) { return kitsCarregados.then(function () { throw erro; }); }
+    );
+  }
+
+  // mesmo card dos produtos, levando ao detalhe do kit e com o carrinho em modo "kit"
+  function cartaoKitHtml(kit) {
+    var disponivel = estaDisponivel(kit);
+    var link = '/site/pages/kits/detalhe/index.html?id=' + encodeURIComponent(kit.id);
+    var nome = escaparTexto(kit.name);
+    var imgSrc = escaparTexto(imgUrl(kit.image_url));
+
+    return '<div class="cartao' + (disponivel ? '' : ' indisponivel') + '"' + (disponivel ? ' data-href="' + link + '"' : '') + '>' +
+      (disponivel ? '' : '<div class="overlay-indisponivel"><span>Indisponível</span></div>') +
+      '<img src="' + imgSrc + '" alt="' + nome + '" loading="lazy" decoding="async">' +
+      '<h3>' + (disponivel ? '<a class="cartao-link" href="' + link + '">' + nome + '</a>' : nome) + '</h3>' +
+      SELO_PACOTES_KIT +
+      '<p>R$ ' + Number(kit.price).toFixed(2).replace('.', ',') + '</p>' +
+      '<div>' +
+        '<button class="add-carrinho-botao"' + (disponivel ? ' data-product-id="' + escaparTexto(kit.id) + '" data-product-name="' + nome + '" data-product-price="' + escaparTexto(kit.price) + '" data-product-img="' + imgSrc + '" data-product-type="kit"' : ' disabled') + '>' +
+          '<img src="/site/imgs/icones/carrinho.png" alt="Adicionar ao carrinho">' +
+        '</button>' +
+      '</div>' +
+    '</div>';
   }
 
   function cartaoHtml(produto) {
@@ -101,10 +159,17 @@ document.addEventListener('DOMContentLoaded', function () {
   function renderizarProdutos(produtos) {
     produtosSection.innerHTML = '';
 
-    if (produtos.length === 0) {
-      produtosSection.innerHTML = '<p>Nenhum produto encontrado.</p>';
+    // página de kits: os kits da loja vêm antes (filtrados pela pesquisa, se houver)
+    var kits = termoAtual ? filtrarPorNome(kitsDaLoja, termoAtual) : kitsDaLoja;
+
+    if (produtos.length === 0 && kits.length === 0) {
+      produtosSection.innerHTML = paginaDeKits ? '<p>Nenhum kit encontrado.</p>' : '<p>Nenhum produto encontrado.</p>';
       return;
     }
+
+    kits.forEach(function (k) {
+      produtosSection.innerHTML += cartaoKitHtml(k);
+    });
 
     produtos.forEach(function (p) {
       produtosSection.innerHTML += cartaoHtml(p);
@@ -119,11 +184,11 @@ document.addEventListener('DOMContentLoaded', function () {
       produtosSection.innerHTML = skeletonCartoes(8, 'Carregando produtos...');
     }
 
-    fetch(API_BASE + '/api/products?category=' + encodeURIComponent(categoria) + '&limit=20&offset=' + todosProdutos.length)
+    esperarKits(fetch(API_BASE + '/api/products?category=' + encodeURIComponent(categoria) + '&limit=20&offset=' + todosProdutos.length)
       .then(function (r) {
         if (!r.ok) throw new Error('HTTP ' + r.status);
         return r.json();
-      })
+      }))
       .then(function (data) {
         todosProdutos = todosProdutos.concat(data.products);
         total = data.total;
@@ -136,7 +201,9 @@ document.addEventListener('DOMContentLoaded', function () {
       })
       .catch(function () {
         if (todosProdutos.length === 0 && !termoAtual) {
-          produtosSection.innerHTML = '<p>Não foi possível carregar os produtos.</p>';
+          // página de kits: se só os produtos falharem, os kits da loja continuam na tela
+          if (kitsDaLoja.length > 0) renderizarProdutos([]);
+          else produtosSection.innerHTML = '<p>Não foi possível carregar os produtos.</p>';
         }
         loading = false;
         // sem recriar a sentinela: visível, ela dispararia o observer na hora e
@@ -183,11 +250,11 @@ document.addEventListener('DOMContentLoaded', function () {
     }
 
     // senão, busca no servidor os produtos desta categoria que ainda não foram carregados
-    fetch(API_BASE + '/api/products/search?q=' + encodeURIComponent(termoAtual) + '&category=' + encodeURIComponent(categoria))
+    esperarKits(fetch(API_BASE + '/api/products/search?q=' + encodeURIComponent(termoAtual) + '&category=' + encodeURIComponent(categoria))
       .then(function (r) {
         if (!r.ok) throw new Error('HTTP ' + r.status);
         return r.json();
-      })
+      }))
       .then(function (results) {
         if (id !== buscaId) return; // usuário já digitou outra coisa
         renderizarProdutos(results);

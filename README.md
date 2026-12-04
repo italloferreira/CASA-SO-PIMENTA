@@ -61,8 +61,9 @@ Mais do que uma loja virtual, o projeto funciona como uma base completa para ven
 
 - [x] **Catálogo de produtos** com filtros por categoria, destaque e busca
 - [x] **Detalhes do produto** com imagens, descrição, ingredientes e variações por peso (produtos a granel)
-- [x] **Kits promocionais** com composição detalhada
+- [x] **Kits promocionais** com composição detalhada (pacotes de 100g), página de detalhe na mesma organização do produto e lista em `/site/pages/produtos/kits/`
 - [x] **Produtos semelhantes** na página do produto (mesma categoria, palavras do nome, marca e faixa de preço; só itens em estoque)
+- [x] **Kits semelhantes** na página do kit (mesma pontuação, entre kits ativos e em estoque)
 - [x] **Carrinho de compras** com persistência (autenticado ou anônimo)
 - [x] **Autenticação** (cadastro, login, recuperação de senha)
 - [x] **Finalização de pedido** com cálculo automático de frete
@@ -313,6 +314,7 @@ Detalhes do schema: `server/src/database/schema.js`
 | GET | `/api/products/:slug` | Detalhes do produto | Público |
 | GET | `/api/products/:id/similar?limit=8` | Produtos semelhantes (máx. 12) | Público |
 | GET | `/api/kits` | Listar kits | Público |
+| GET | `/api/kits/:id/similar?limit=8` | Kits semelhantes (máx. 12) | Público |
 | GET | `/api/categories` | Listar categorias | Público |
 | GET/POST/PUT/DELETE | `/api/cart` | Carrinho | Opcional |
 | POST | `/api/orders` | Criar pedido | Público/Opcional |

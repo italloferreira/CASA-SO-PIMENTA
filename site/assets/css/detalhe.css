@@ -195,10 +195,16 @@ main {
   align-items: flex-start;
 }
 
-/* Imagem */
+/* Imagem: a moldura tem tamanho fixo (reserva o espaço antes de a foto chegar, sem pular o layout)
+   e a foto aparece inteira dentro dela, em qualquer proporção, sem cortar nem distorcer.
+   O padding impede que as pontas da foto encostem nos cantos arredondados (que as cortariam). */
 .produto-detalhe-img {
   flex: 1;
   max-width: 480px;
+  height: 550px;
+  height: min(550px, 70vh);
+  padding: 12px;
+  background: var(--cor-branco);
   border-radius: 12px;
   overflow: hidden;
   box-shadow: 0 4px 20px rgba(0, 0, 0, 0.1);
@@ -206,8 +212,8 @@ main {
 
 .produto-detalhe-img img {
   width: 100%;
-  height: 550px;
-  object-fit: cover;
+  height: 100%;
+  object-fit: contain;
   display: block;
 }
 
@@ -224,22 +230,23 @@ main {
   margin-top: 12px;
 }
 
+/* miniatura também mostra a foto inteira; a borda clara marca o quadro de cada uma */
 .produto-miniatura {
   width: 64px;
   height: 64px;
-  padding: 0;
-  border: 2px solid transparent;
+  padding: 3px;
+  border: 2px solid var(--cor-cinza-borda);
   border-radius: 8px;
   overflow: hidden;
   cursor: pointer;
-  background: transparent;
+  background: var(--cor-branco);
   transition: border-color 0.2s, opacity 0.2s;
 }
 
 .produto-miniatura img {
   width: 100%;
   height: 100%;
-  object-fit: cover;
+  object-fit: contain;
   display: block;
 }
 
@@ -372,11 +379,12 @@ body:has(#produtos-semelhantes:not([hidden]) .semelhante-card:not(.semelhante-sk
   display: inline-block;
 }
 
-/* Skeleton: mesma estrutura do .produto-detalhe-card real */
+/* Skeleton: mesma estrutura do .produto-detalhe-card real (mesma altura da moldura da imagem) */
 .skeleton-detalhe-img {
   flex: 1;
   max-width: 480px;
   height: 550px;
+  height: min(550px, 70vh);
   border-radius: 12px;
 }
 
@@ -906,8 +914,15 @@ footer p {
     gap: 30px;
   }
 
+  /* em coluna a moldura ocupa a largura e fica quadrada, sem passar de 60% da altura da tela */
   .produto-detalhe-img {
     max-width: 100%;
+  }
+
+  .produto-detalhe-img,
+  .skeleton-detalhe-img {
+    height: 90vw;
+    height: min(90vw, 60vh);
   }
 
   .produto-galeria {

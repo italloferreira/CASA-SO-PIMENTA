@@ -253,6 +253,8 @@ input[type="search"]::-webkit-search-cancel-button {
 .cartao.indisponivel .overlay-indisponivel {
     position: absolute;
     inset: 0;
+    /* sem isso a regra ".cartao div" (height: 15%) deixa o aviso só no topo do card */
+    height: auto;
     background: rgba(162, 162, 162, 0.45);
     display: flex;
     align-items: center;

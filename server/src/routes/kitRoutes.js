@@ -2,6 +2,7 @@ import { Router } from 'express';
 import {
   listKits,
   getKitById,
+  getSimilarKits,
   getKitsStatus,
   createKit,
   updateKit,
@@ -16,6 +17,7 @@ const router = Router();
 
 router.get('/status', getKitsStatus);
 router.get('/', listKits);
+router.get('/:id/similar', getSimilarKits);
 router.get('/:id', getKitById);
 router.post('/', authMiddleware, adminMiddleware, adminLimiter, createKit);
 router.put('/:id', authMiddleware, adminMiddleware, adminLimiter, updateKit);
