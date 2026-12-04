@@ -941,26 +941,55 @@ export async function handleWebhook(req, res) {
   }
 }
 
+/* Ids de pagamento que o próprio sistema gera e guarda no pedido: pagamento de cartão da API de
+   pagamentos (número) e order do Pix da API de Orders ("ORD" + letras e números, ex.:
+   ORD01JQ4S4KY8HWQ6NA5PXB65B3D3). Qualquer outra coisa nunca chega ao SDK: o SDK 3.1.0 monta a
+   URL com o id sem escapar (path traversal em Payment.get, corrigido na 3.6.1).
+   Devolve 'pagamento' | 'ordem' | null. */
+const FORMATO_ID_PAGAMENTO = /^[0-9]{1,20}$/;
+const FORMATO_ID_ORDEM = /^ORD[0-9A-Za-z]{1,60}$/;
+
+export function tipoDoIdDePagamento(id) {
+  if (typeof id !== 'string') return null;
+  if (FORMATO_ID_PAGAMENTO.test(id)) return 'pagamento';
+  if (FORMATO_ID_ORDEM.test(id)) return 'ordem';
+  return null;
+}
+
 export async function getPaymentStatus(req, res) {
   const { paymentId } = req.params;
 
-  if (!paymentId) {
-    return res.status(400).json({ message: 'paymentId é obrigatório.' });
+  const tipo = tipoDoIdDePagamento(paymentId);
+  if (!tipo) {
+    return res.status(400).json({ message: 'Identificador de pagamento inválido.' });
+  }
+
+  try {
+    // só pagamento de um pedido do próprio cliente (pedido sem dono: mesma regra do pagamento; admin vê todos)
+    const dono = await pool.query(`
+      SELECT id FROM orders
+      WHERE (pix_order_id = $1 OR payment_external_id = $1)
+        AND (user_id IS NULL OR user_id = $2 OR $3)
+      LIMIT 1
+    `, [paymentId, req.user && Number.isInteger(Number(req.user.id)) ? Number(req.user.id) : null, !!(req.user && req.user.role === 'admin')]);
+    if (dono.rows.length === 0) {
+      return res.status(404).json({ message: 'Pagamento não encontrado.' });
+    }
+  } catch (err) {
+    console.error('Erro getPaymentStatus:', err);
+    return res.status(500).json({ message: 'Erro ao consultar status do pagamento.' });
   }
 
   const mp = mercadoPago();
   try {
-    const result = await mp.buscarPagamento(paymentId);
-    return res.json({
-      status: result.status,
-      statusDetail: result.status_detail,
-      amount: result.transaction_amount
-    });
-  } catch (_) {
-    // não é id de pagamento: tenta como order (Pix)
-  }
-
-  try {
+    if (tipo === 'pagamento') {
+      const result = await mp.buscarPagamento(paymentId);
+      return res.json({
+        status: result.status,
+        statusDetail: result.status_detail,
+        amount: result.transaction_amount
+      });
+    }
     const result = await mp.buscarOrdem(paymentId);
     const payment = result.transactions?.payments?.[0];
     return res.json({

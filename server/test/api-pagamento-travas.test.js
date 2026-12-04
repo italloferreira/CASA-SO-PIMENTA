@@ -4,7 +4,8 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { pool } from '../src/database/connection.js';
 import { usarMercadoPagoSimulado, chaveIdempotencia, erroSemRespostaDefinitiva } from '../src/services/mercadoPago.js';
 import {
-  processCard, processPix, handleWebhook, decidirAtualizacao, valoresConferem, bloqueioDoPedido
+  processCard, processPix, handleWebhook, getPaymentStatus, decidirAtualizacao, valoresConferem, bloqueioDoPedido,
+  tipoDoIdDePagamento
 } from '../src/controllers/paymentController.js';
 
 /* Travas contra cobrança duplicada: chama os controllers de pagamento direto (sem HTTP, sem limite
@@ -14,6 +15,7 @@ import {
 const NOME = 'Teste Travas Pagamento';
 const CPF = '52998224725';
 const pedidos = [];
+const usuarios = [];
 let percentPix = 0;
 let mp = null;
 
@@ -29,13 +31,15 @@ function erroMP(status, mensagem) {
   return Object.assign(new Error(mensagem), { status, data: { message: mensagem } });
 }
 
+// ids únicos como os do Mercado Pago de verdade (entre testes e entre execuções)
+let idsGerados = Date.now() % 100000000;
+
 function criarMpSimulado() {
   const s = {
     chamadas: [],
     pagamentos: new Map(),
     ordens: new Map(),
     porChave: new Map(),
-    seq: 0,
     atraso: 0,
     statusCartao: 'approved',
     erroCartao: null,          // erro na criação do pagamento (sem criar nada)
@@ -54,7 +58,7 @@ function criarMpSimulado() {
       // idempotência: mesma chave devolve o mesmo pagamento, sem cobrar de novo
       if (s.porChave.has(idempotencyKey)) return copia(s.porChave.get(idempotencyKey));
       const p = {
-        id: 7000000 + (++s.seq), status: s.statusCartao, status_detail: s.statusCartao === 'approved' ? 'accredited' : s.statusCartao,
+        id: 1000000000 + (++idsGerados), status: s.statusCartao, status_detail: s.statusCartao === 'approved' ? 'accredited' : s.statusCartao,
         transaction_amount: body.transaction_amount, external_reference: body.external_reference,
         payment_method_id: 'visa', payment_type_id: 'credit_card'
       };
@@ -79,7 +83,7 @@ function criarMpSimulado() {
       s.chamadas.push({ op: 'criarOrdemPix', body: copia(body), idempotencyKey });
       if (s.atraso) await sleep(s.atraso);
       if (s.porChave.has(idempotencyKey)) return copia(s.porChave.get(idempotencyKey));
-      const n = ++s.seq;
+      const n = ++idsGerados;
       const ordem = {
         id: 'ORDTESTE' + n, status: 'action_required', external_reference: body.external_reference,
         total_amount: body.total_amount,
@@ -175,6 +179,7 @@ beforeEach(() => {
 after(async () => {
   usarMercadoPagoSimulado(null);
   if (pedidos.length) await pool.query('DELETE FROM orders WHERE id = ANY($1::int[])', [pedidos]);
+  if (usuarios.length) await pool.query('DELETE FROM users WHERE id = ANY($1::int[])', [usuarios]);
   await pool.end();
 });
 
@@ -731,4 +736,76 @@ test('Mercado Pago simulado não pode ser ligado em produção', () => {
   } finally {
     process.env.NODE_ENV = antes;
   }
+});
+
+/* ---------------- consulta de status: id validado antes do SDK ---------------- */
+/* Mitigação do path traversal do SDK 3.1.0 em Payment.get: só ids no formato que o sistema gera
+   (número do pagamento de cartão, "ORD..." da order do Pix) e de um pedido do próprio cliente. */
+
+const consultar = (paymentId, user = { id: 1, role: 'customer' }) =>
+  chamar(getPaymentStatus, {}, { params: { paymentId }, user });
+
+async function novoUsuario() {
+  const r = await pool.query(
+    "INSERT INTO users (name, email, password, role) VALUES ('Teste Travas', $1, 'x', 'customer') RETURNING id",
+    ['travas.' + Date.now() + '.' + usuarios.length + '@teste.com']
+  );
+  usuarios.push(r.rows[0].id);
+  return { id: r.rows[0].id, role: 'customer' };
+}
+
+test('status: formatos aceitos são só o id numérico do cartão e o id ORD... do Pix', () => {
+  assert.equal(tipoDoIdDePagamento('1325718842'), 'pagamento');
+  assert.equal(tipoDoIdDePagamento('ORD01JQ4S4KY8HWQ6NA5PXB65B3D3'), 'ordem');
+  for (const ruim of ['', '../../v1/payments', '123/../../users/me', '..%2F..%2Fusers', '%2e%2e', '1 OR 1=1', '12.5',
+    'ORD', 'ORD../x', 'ORD01?x=1', 'PAY01JQ4S4KY8HWQ6NA5PXB65B3D3', '123456789012345678901', ' 123', '123\n', 'ord01abc',
+    undefined, null, 123, ['123']]) {
+    assert.equal(tipoDoIdDePagamento(ruim), null, JSON.stringify(ruim));
+  }
+});
+
+test('status: id fora do formato responde 400 sem chamar o Mercado Pago', async () => {
+  for (const ruim of ['../../users/me', '..%2F..%2Fv1%2Fusers%2Fme', '123/../456', 'x', 'ORD/../../v1/payments']) {
+    const r = await consultar(ruim);
+    assert.equal(r.status, 400, ruim);
+    assert.equal(r.body.message, 'Identificador de pagamento inválido.');
+  }
+  assert.equal(mp.chamadas.length, 0, 'nada chegou ao SDK');
+});
+
+test('status: id que não é de um pedido do cliente responde 404 sem chamar o Mercado Pago; o dono e o admin consultam', async () => {
+  const dona = await novoUsuario();
+  const outra = await novoUsuario();
+  const id = await novoPedido({ payment_method: 'pix', user_id: dona.id });
+  const criado = await chamar(processPix, { orderId: id, email: 'travas@teste.com', cpf: CPF }, { user: dona });
+  assert.equal(criado.status, 200, JSON.stringify(criado.body));
+  const ordem = criado.body.paymentId;
+  mp.chamadas.length = 0;
+
+  assert.equal((await consultar(ordem, outra)).status, 404, 'pedido de outra pessoa');
+  assert.equal((await consultar('ORDNAOEXISTE123', dona)).status, 404, 'id que nenhum pedido tem');
+  assert.equal((await consultar('987654321', dona)).status, 404);
+  assert.equal(mp.chamadas.length, 0);
+
+  const r = await consultar(ordem, dona);
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  assert.equal(r.body.status, 'action_required');
+  assert.deepEqual(mp.chamadas.map((c) => c.op), ['buscarOrdem'], 'id ORD vai direto à API de Orders');
+  mp.pagarPix(ordem);
+  assert.equal((await consultar(ordem, { id: 999999, role: 'admin' })).body.status, 'processed', 'admin consulta qualquer pedido');
+});
+
+test('status: pagamento de cartão do cliente consulta a API de pagamentos', async () => {
+  const dono = await novoUsuario();
+  const id = await novoPedido({ user_id: dono.id });
+  mp.statusCartao = 'in_process';
+  const pago = await chamar(processCard, {
+    orderId: id, token: 'tok-status', installments: 1, paymentMethodId: 'visa', email: 'travas@teste.com', cpf: CPF
+  }, { user: dono });
+  mp.chamadas.length = 0;
+  const r = await consultar(String(pago.body.paymentId), dono);
+  assert.equal(r.status, 200);
+  assert.equal(r.body.status, 'in_process');
+  assert.equal(r.body.amount, 100);
+  assert.deepEqual(mp.chamadas.map((c) => c.op), ['buscarPagamento']);
 });

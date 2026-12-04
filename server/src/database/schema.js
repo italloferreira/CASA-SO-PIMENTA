@@ -402,6 +402,14 @@ export async function createTables() {
     ALTER TABLE orders ADD COLUMN IF NOT EXISTS payment_review_at TIMESTAMPTZ;
   `);
 
+  // consulta de status do pagamento (polling do Pix) acha o pedido pelo id do Mercado Pago
+  try {
+    await pool.query(`CREATE INDEX IF NOT EXISTS idx_orders_pix_order_id ON orders(pix_order_id) WHERE pix_order_id IS NOT NULL`);
+    await pool.query(`CREATE INDEX IF NOT EXISTS idx_orders_payment_external_id ON orders(payment_external_id) WHERE payment_external_id IS NOT NULL`);
+  } catch (err) {
+    console.error('Aviso: erro ao criar índices de pagamento:', err.message);
+  }
+
   try {
     await pool.query(`
       CREATE TABLE IF NOT EXISTS login_attempts (
