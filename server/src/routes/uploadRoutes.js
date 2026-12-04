@@ -1,12 +1,13 @@
 import { Router } from 'express';
 import multer from 'multer';
-import { storage } from '../config/cloudinary.js';
+import { uploadImage } from '../config/cloudinary.js';
 import { authMiddleware, adminMiddleware } from '../middlewares/authMiddleware.js';
 
 const router = Router();
 
+// em memória: o arquivo só vai ao Cloudinary depois de passar pelo limite de tamanho
 const upload = multer({
-  storage,
+  storage: multer.memoryStorage(),
   limits: {
     fileSize: 2 * 1024 * 1024
   }
@@ -30,16 +31,23 @@ router.post(
       next();
     });
   },
-  (req, res) => {
+  async (req, res) => {
     if (!req.file) {
       return res.status(400).json({
         message: 'Nenhuma imagem enviada.'
       });
     }
 
+    let result;
+    try {
+      result = await uploadImage(req.file.buffer);
+    } catch (err) {
+      return res.status(400).json({ message: err.message });
+    }
+
     res.status(201).json({
       message: 'Imagem enviada com sucesso.',
-      image_url: req.file.path
+      image_url: result.secure_url
     });
   }
 );
