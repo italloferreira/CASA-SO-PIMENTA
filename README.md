@@ -195,6 +195,95 @@ CASA-SO-PIMENTA-E-COMMERCE/
 - **Bloqueio temporário** após tentativas falhas de login (anti-brute-force)
 - **Prepared statements** (`$1,$2,...`) via `pg` (proteção contra SQL Injection)
 - **Upload seguro** com Multer/Cloudinary
+- **Cabeçalhos de segurança do site** na Vercel (`vercel.json`) e **CSP** em modo Report-Only (veja abaixo)
+- **Preview nunca escreve na produção** (veja [Ambientes](#-ambientes-produção-teste-e-local))
+
+### Cabeçalhos do site (Vercel)
+
+O `vercel.json` manda, em todas as páginas e arquivos (`"source": "/(.*)"`):
+
+| Cabeçalho | Valor | Para quê |
+|---|---|---|
+| `Strict-Transport-Security` | `max-age=63072000` | navegador só usa HTTPS por 2 anos. Sem `includeSubDomains` (algum subdomínio do e-mail/SendGrid pode ser só HTTP) e sem `preload` por enquanto |
+| `X-Content-Type-Options` | `nosniff` | o navegador não "adivinha" o tipo dos arquivos |
+| `Referrer-Policy` | `strict-origin-when-cross-origin` | outros sites só veem o domínio de onde o cliente veio, nunca o caminho e a busca |
+| `X-Frame-Options` + `frame-ancestors 'self'` | `SAMEORIGIN` | o site não pode ser exibido dentro de outro site (golpe de clique escondido) |
+| `Permissions-Policy` | câmera, microfone, localização, USB, serial, HID, MIDI, captura de tela, VR e ociosidade desligados | o que o site não usa fica desligado. Pagamento, sensores, login federado (FedCM), área de transferência (Pix copia e cola) e anúncios ficam livres para Mercado Pago, Google e pixels |
+| `Content-Security-Policy-Report-Only` | lista de origens abaixo | **não bloqueia nada**: só avisa (relatório) quando a página usa algo fora da lista |
+| `Reporting-Endpoints` | `csp="…/api/csp-report"` | endereço dos relatórios da CSP (`report-to`) |
+
+**Origens liberadas na CSP** (e por quê):
+
+| Diretiva | Origens | Motivo |
+|---|---|---|
+| `default-src` | `'self'` | o resto, só o próprio site |
+| `script-src` | `'self' 'unsafe-inline'`, `*.mercadopago.com`, `*.mlstatic.com`, `accounts.google.com/gsi/client`, `connect.facebook.net`, `*.googletagmanager.com`, `*.clarity.ms` | scripts do site; SDK v2 e antifraude do Mercado Pago (o SDK também injeta um script inline); login com Google; Meta Pixel; Google tag; Clarity |
+| `style-src` | `'self' 'unsafe-inline'`, `fonts.googleapis.com`, `accounts.google.com/gsi/style` | CSS do site, `style=""` das páginas, Google Fonts, botão do Google |
+| `font-src` | `'self'`, `fonts.gstatic.com` | arquivos do Google Fonts |
+| `img-src` | `'self' data:`, `res.cloudinary.com`, a API, `*.mercadopago.com`, `*.mercadopago.com.br`, `*.mlstatic.com`, `www.facebook.com`, `*.google-analytics.com`, `*.googletagmanager.com`, `*.g.doubleclick.net`, `www.google.com`, `www.google.com.br`, `*.clarity.ms`, `c.bing.com` | fotos (Cloudinary), QR code do Pix (`data:`), bandeiras do Mercado Pago, pixels de medição (Meta, GA4 com Google Signals, Clarity) |
+| `connect-src` | `'self'`, a API, `viacep.com.br`, `*.mercadopago.com`, `*.mercadolibre.com`, `accounts.google.com/gsi/`, `www.facebook.com`, `*.google-analytics.com`, `*.analytics.google.com`, `*.googletagmanager.com`, `*.g.doubleclick.net`, `www.google.com`, `www.google.com.br`, `*.clarity.ms`, `c.bing.com` | API da loja, busca de CEP, API/campos seguros/antifraude do Mercado Pago, login com Google, envio dos eventos dos pixels |
+| `frame-src` | `*.mercadopago.com`, `*.mercadopago.com.br`, `*.mercadolibre.com`, `accounts.google.com/gsi/` | campos seguros do cartão (iframes do Mercado Pago) e botão do Google |
+| `object-src` / `base-uri` / `form-action` / `frame-ancestors` | `'none'` / `'self'` / `'self'` / `'self'` | sem plugins, sem trocar a base dos links, formulários só para o próprio site, sem iframe de outro site |
+
+Por que `'unsafe-inline'`: as páginas usam `onclick="..."`, links `javascript:` e alguns `<script>` e `style=""` no próprio HTML. Sem ele, botões e redirecionamentos parariam. O JSON-LD (`<script type="application/ld+json">`) não é executado e não precisa de liberação. Para tirar o `'unsafe-inline'` um dia, é preciso trocar esses `onclick` por `addEventListener` (um teste em `site/test/verify-seguranca-vercel.test.js` lembra disso). O Mercado Pago não publica uma lista oficial de domínios; por isso as origens dele estão com `*.` (só domínios do próprio Mercado Pago).
+
+Ao ligar o **Google Ads** (`AW-...` no `config.js`), acrescente na CSP `https://www.googleadservices.com` (script), `https://googleads.g.doubleclick.net` (img, connect) e `https://td.doubleclick.net` (frame); o teste avisa.
+
+### Relatórios da CSP (`POST /api/csp-report`)
+
+O navegador do cliente manda um relatório quando algo na página foge da lista. A API (`server/src/routes/cspReportRoutes.js`) só escreve **uma linha no log**, sem nada no banco:
+
+```
+[csp-report] modo=report diretiva=connect-src bloqueado=https://exemplo.com/coleta pagina=https://www.casasopimenta.com.br/site/pages/checkout/index.html origem=https://sdk.mercadopago.com/js/v2:1:5000
+```
+
+Sem dados pessoais: endereços sem `?...` e `#...`, sem IP, sem navegador, sem trecho de código. Limites: 16 KB por envio, 60 envios por minuto por IP, relatórios iguais em 10 minutos viram uma linha (a próxima diz `(+N iguais nos últimos minutos)`), no máximo 300 linhas por minuto.
+
+**Ver os relatórios no Render:** Dashboard → serviço da API (`casa-so-pimenta-api`) → **Logs** → no campo de busca digite `[csp-report]`. Para ver só a loja de verdade, busque `pagina=https://www.casasopimenta.com.br` (previews aparecem com `*.vercel.app`). O Render guarda os logs por poucos dias: olhe ao menos a cada 2 ou 3 dias durante a semana de observação.
+
+### Como trocar a CSP para bloqueante (depois de ~1 semana)
+
+1. **Leia os relatórios** da produção. Para cada endereço `bloqueado=` diferente:
+   - origem legítima (ex.: um domínio novo do Mercado Pago, do Google ou da Meta) → acrescente no `vercel.json`, na diretiva da linha (`diretiva=`);
+   - `chrome-extension:`, `moz-extension:`, `safari-web-extension:` ou sites estranhos → extensões e programas no computador do cliente: **ignore**;
+   - `bloqueado=eval` → algum script usa `eval`; descubra qual pela `origem=` antes de decidir (não libere `'unsafe-eval'` sem necessidade);
+   - `bloqueado=inline` → já liberado hoje; se aparecer, é de outro lugar (extensão).
+2. **Teste num preview**: no `vercel.json`, troque a chave `"Content-Security-Policy-Report-Only"` por `"Content-Security-Policy"` (mesmo valor). Abra o preview e passe por home, categoria, produto, kit, carrinho, login com Google, conta, pedidos, checkout Pix e cartão (com a API de teste), admin, links e políticas. No console do navegador (F12) não pode aparecer `Refused to ...`.
+3. **Publique** e acompanhe os logs nos primeiros dias: agora as linhas vêm com `modo=enforce` (isso **foi bloqueado** para o cliente). Qualquer coisa importante (checkout, login): volte a chave para `-Report-Only` num commit (ou use *Instant Rollback* na Vercel) e corrija a lista.
+4. Opcional, depois: `upgrade-insecure-requests`, `includeSubDomains` no HSTS (só depois de conferir que todo subdomínio tem HTTPS) e `preload`.
+
+Os testes (`site/test/verify-seguranca-vercel.test.js`) valem para as duas formas da CSP. A barra de comentários da Vercel (`vercel.live`) só existe nos previews e deixa de funcionar com a CSP bloqueante; a loja não é afetada.
+
+---
+
+## 🧭 Ambientes (produção, teste e local)
+
+O `site/assets/js/config.js` descobre o ambiente pelo endereço da página (`window.AMBIENTE`):
+
+| Endereço | Ambiente | API | Pixels (Meta, Google, Clarity) |
+|---|---|---|---|
+| `casasopimenta.com.br`, `www.casasopimenta.com.br` | produção | `https://casa-so-pimenta-api.onrender.com` | sim (depois do "Aceitar") |
+| `localhost`, `127.0.0.1`, `*.lhr.life` | local | `http://localhost:3333` (ou o próprio túnel) | não |
+| qualquer outro (previews `*.vercel.app`, IP da rede...) | teste | `API_TESTE_URL`, se preenchida; senão a de produção **só para leitura** | não |
+
+No ambiente de teste aparece uma faixa discreta no topo. **Sem `API_TESTE_URL`**, o preview mostra o catálogo de verdade, mas toda requisição que não seja GET/HEAD para a API de produção é bloqueada no próprio navegador (pedido, pagamento, carrinho, login, cupom, admin), com a mensagem "Ambiente de teste: compras e alterações estão desativadas neste endereço". O bloqueio vale para `fetch`, `XMLHttpRequest`, `sendBeacon` e formulários, em todas as páginas (o `config.js` é o primeiro script de cada uma).
+
+**CORS da API em produção:** com `NODE_ENV=production`, a API só aceita as origens exatas de `ALLOWED_ORIGINS` (ou `FRONTEND_URL`). Um preview `*.vercel.app` que não esteja na lista recebe erro (500, "Origem não permitida pelo CORS" no log) e nem consegue ler o catálogo. Se você colocar o endereço de um preview em `ALLOWED_ORIGINS` para revisar o visual, o bloqueio do `config.js` garante que ele continue só lendo.
+
+### Criar uma API de teste (para testar compras de verdade em modo teste)
+
+1. **Banco de teste:** crie um projeto novo no Supabase (ex.: `casa-so-pimenta-teste`) e copie a *connection string* do Postgres.
+2. **API de teste no Render:** *New → Web Service* com o mesmo repositório, pasta `server`, comando `npm start`. Nome sugerido: `casa-so-pimenta-api-teste`.
+3. **Variáveis** do serviço de teste (copie as da produção e troque estas):
+   - `SUPABASE_DB_URL` = banco de teste; `RUN_MIGRATIONS=true` (cria as tabelas); `NODE_ENV=production` (deixa o CORS fechado);
+   - `JWT_SECRET` novo (diferente do da produção) e `ADMIN_EMAIL`/`ADMIN_PASSWORD` de teste;
+   - **Mercado Pago em modo teste**: em `MP_ACCESS_TOKEN` e `MP_PUBLIC_KEY` coloque as credenciais **de teste** do painel do Mercado Pago (Suas integrações → Credenciais de teste), nunca as de produção; `MP_NOTIFICATION_URL` apontando para a API de teste e `MP_WEBHOOK_SECRET` da aplicação de teste;
+   - `MELHOR_ENVIO_ENV=sandbox` (ou sem Melhor Envio) e e-mail de teste (ou sem chave de e-mail);
+   - `ALLOWED_ORIGINS` = endereço do(s) preview(s), ex.: `https://casa-so-pimenta-git-NOME-DA-BRANCH-SEU-TIME.vercel.app` (o endereço fixo da branch fica em Vercel → Deployments); `FRONTEND_URL`/`SITE_URL` iguais a ele;
+   - login com Google no preview: acrescente o endereço do preview em "Origens JavaScript autorizadas" do cliente OAuth no Google Cloud (ou use só e-mail e senha);
+   - fotos enviadas pelo admin de teste vão para o mesmo Cloudinary (pasta `casa-so-pimenta`), se usar as mesmas chaves.
+4. **Ligar no site:** em `site/assets/js/config.js`, preencha `var API_TESTE_URL = 'https://casa-so-pimenta-api-teste.onrender.com';` e coloque o mesmo endereço no `vercel.json`, na CSP, em `connect-src` e `img-src` (o teste confere).
+5. Pronto: os previews passam a usar a API de teste (a faixa diz "usando a API de teste") e a produção continua igual.
 
 ---
 
@@ -354,7 +443,7 @@ Detalhes do schema: `server/src/database/schema.js`
 
 Hospede em **Netlify**, **Vercel**, **GitHub Pages** ou **Cloudflare Pages**, ou sirva pelo Express em `/site/*`.
 
-Ao hospedar separado, ajuste `API_BASE_URL` em `site/assets/js/config.js` para a URL real da API.
+Ao hospedar separado, ajuste `API_PRODUCAO_URL` em `site/assets/js/config.js` para a URL real da API (e a mesma URL na CSP do `vercel.json`). Na Vercel, os cabeçalhos de segurança e a CSP vêm do `vercel.json`; os previews seguem as regras de [Ambientes](#-ambientes-produção-teste-e-local).
 
 ---
 
