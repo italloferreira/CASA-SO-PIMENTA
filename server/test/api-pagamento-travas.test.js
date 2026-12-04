@@ -754,11 +754,16 @@ async function novoUsuario() {
   return { id: r.rows[0].id, role: 'customer' };
 }
 
-test('status: formatos aceitos são só o id numérico do cartão e o id ORD... do Pix', () => {
+test('status: aceita o id numérico do cartão e o id alfanumérico da order do Pix; nada que monte outro caminho', () => {
   assert.equal(tipoDoIdDePagamento('1325718842'), 'pagamento');
   assert.equal(tipoDoIdDePagamento('ORD01JQ4S4KY8HWQ6NA5PXB65B3D3'), 'ordem');
+  // o formato exato do id da order não é garantido pela documentação: qualquer id só de letras,
+  // números, "-" e "_" passa (quem barra id de outra pessoa é a conferência do dono, logo depois)
+  assert.equal(tipoDoIdDePagamento('PAY01JQ4S4KY8HWQ6NA5PXB65B3D3'), 'ordem');
+  assert.equal(tipoDoIdDePagamento('ord01abc'), 'ordem');
+  assert.equal(tipoDoIdDePagamento('a1b2-c3d4_e5'), 'ordem');
   for (const ruim of ['', '../../v1/payments', '123/../../users/me', '..%2F..%2Fusers', '%2e%2e', '1 OR 1=1', '12.5',
-    'ORD', 'ORD../x', 'ORD01?x=1', 'PAY01JQ4S4KY8HWQ6NA5PXB65B3D3', '123456789012345678901', ' 123', '123\n', 'ord01abc',
+    'x', 'ORD../x', 'ORD01?x=1', 'ORD#x', '123456789012345678901', ' 123', '123\n', 'ORD01\\x', '-ORD01', 'A'.repeat(65),
     undefined, null, 123, ['123']]) {
     assert.equal(tipoDoIdDePagamento(ruim), null, JSON.stringify(ruim));
   }

@@ -942,12 +942,15 @@ export async function handleWebhook(req, res) {
 }
 
 /* Ids de pagamento que o próprio sistema gera e guarda no pedido: pagamento de cartão da API de
-   pagamentos (número) e order do Pix da API de Orders ("ORD" + letras e números, ex.:
-   ORD01JQ4S4KY8HWQ6NA5PXB65B3D3). Qualquer outra coisa nunca chega ao SDK: o SDK 3.1.0 monta a
-   URL com o id sem escapar (path traversal em Payment.get, corrigido na 3.6.1).
+   pagamentos (número) e order do Pix da API de Orders (letras e números, ex.:
+   ORD01JQ4S4KY8HWQ6NA5PXB65B3D3). O SDK 3.1.0 monta a URL com o id sem escapar (path traversal em
+   Payment.get, corrigido na 3.6.1), então só passam letras, números, "-" e "_": nada de "/", ".",
+   "%", "?", "#", "\" ou espaço, que permitiriam montar outro caminho. O prefixo "ORD" não é exigido
+   porque a documentação do Mercado Pago não garante esse formato; quem garante que o id é de um
+   pedido do próprio cliente é a consulta ao banco em getPaymentStatus.
    Devolve 'pagamento' | 'ordem' | null. */
 const FORMATO_ID_PAGAMENTO = /^[0-9]{1,20}$/;
-const FORMATO_ID_ORDEM = /^ORD[0-9A-Za-z]{1,60}$/;
+const FORMATO_ID_ORDEM = /^[A-Za-z][0-9A-Za-z_-]{1,63}$/;
 
 export function tipoDoIdDePagamento(id) {
   if (typeof id !== 'string') return null;
