@@ -397,3 +397,62 @@ test('página: aviso da forma de pagamento existe e tem estilo de aviso (não de
     assert.ok(css.includes('.' + c + ' {'), '.' + c + ' sem estilo');
   }
 });
+
+/* ---------------- um uso por cliente ---------------- */
+
+const MSG_JA_USADO = 'Você já usou este cupom. Cada cupom pode ser usado uma vez por cliente.';
+
+test('um uso por cliente: o CPF do passo 1 vai na validação do cupom e no pedido', async () => {
+  const t = montarCheckout();
+  await t.aplicarCupom();
+  assert.equal(t.chamadasDe('/api/coupons/validate')[0].corpo.cpf, '52998224725');
+  t.escolher('pix');
+  await t.confirmar();
+  assert.equal(t.chamadasDe('/api/orders')[0].corpo.cpf, '52998224725');
+});
+
+test('um uso por cliente: servidor recusa o pedido (já usou) → cupom sai da tela com o motivo e a próxima tentativa vai sem ele', async () => {
+  const t = montarCheckout({
+    respostas: {
+      '/api/orders': (corpo, n) => (n === 1
+        ? resposta(400, { success: false, message: MSG_JA_USADO, error_code: 'coupon_already_used' })
+        : { success: true, order: { id: ++proximoPedido, total: corpo.total } })
+    }
+  });
+  await t.aplicarCupom();
+  t.escolher('pix');
+  await t.confirmar();
+  assert.equal(t.ctx.cupomAplicado, null, 'cupom removido');
+  assert.deepEqual(t.status(), { classe: 'cupom-status error', texto: MSG_JA_USADO });
+  assert.ok(t.alertas.includes(MSG_JA_USADO), 'cliente vê o motivo');
+  assert.equal(t.linhaCupom().visivel, false);
+  assert.equal(t.total(), 'R$ 115,00', 'sem o cupom vale o desconto Pix (100 - 5 + 20)');
+  assert.equal(t.chamadasDe('/api/payments/process-pix').length, 0, 'nada foi cobrado');
+  assert.equal(t.ctx.isSubmitting, false, 'não trava o checkout');
+
+  await t.confirmar();
+  const pedidos = t.chamadasDe('/api/orders');
+  assert.equal(pedidos.length, 2);
+  assert.equal(pedidos[1].corpo.coupon_code, null);
+});
+
+test('um uso por cliente: recusa na hora do Pix (CPF já usou) → cupom sai e a nova tentativa cria pedido sem ele', async () => {
+  const t = montarCheckout({
+    respostas: {
+      '/api/payments/process-pix': (corpo, n) => (n === 1
+        ? resposta(400, { success: false, message: MSG_JA_USADO, error_code: 'coupon_already_used' })
+        : { success: true, paymentId: 'pix1', amount: 115 })
+    }
+  });
+  await t.aplicarCupom();
+  t.escolher('pix');
+  await t.confirmar();
+  assert.equal(t.ctx.cupomAplicado, null);
+  assert.equal(t.status().texto, MSG_JA_USADO);
+
+  await t.confirmar();
+  const pedidos = t.chamadasDe('/api/orders');
+  assert.equal(pedidos.length, 2, 'pedido com cupom não é reaproveitado');
+  assert.equal(pedidos[1].corpo.coupon_code, null);
+  assert.equal(t.chamadasDe('/api/payments/process-pix').length, 2);
+});

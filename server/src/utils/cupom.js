@@ -147,3 +147,88 @@ export function respostaErroCupom(resultado, cupom) {
   }
   return corpo;
 }
+
+/* =============================================
+   UM USO POR CLIENTE — regra fixa, vale para todo cupom (não é opção do admin)
+   Cada cliente usa cada cupom uma vez só. "Mesmo cliente" = mesma conta OU mesmo CPF
+   OU mesmo e-mail OU mesmo telefone (criar outra conta não libera o cupom de novo).
+   "Já usou" = já existe pedido PAGO com esse cupom (Pix que falhou ou foi abandonado
+   não conta: o cliente não chegou a aproveitar o desconto). O cupom é reconhecido pelo
+   código, então apagar e recriar o mesmo código não libera quem já usou.
+   É conferida ao aplicar o cupom, ao criar o pedido e de novo antes de cobrar.
+   ============================================= */
+
+export const MSG_CUPOM_JA_USADO = 'Você já usou este cupom. Cada cupom pode ser usado uma vez por cliente.';
+
+// pedidos que contam como "cupom usado"
+export const STATUS_PAGAMENTO_USO_CUPOM = ['paid', 'chargeback'];
+
+function somenteDigitos(valor) {
+  return String(valor ?? '').replace(/\D/g, '');
+}
+
+// "(31) 98314-3902", "+55 31 98314-3902" e "31983143902" viram o mesmo número
+export function normalizarTelefone(valor) {
+  let d = somenteDigitos(valor);
+  if (d.length > 11 && d.startsWith('55')) d = d.slice(2);
+  return d.length >= 10 ? d : '';
+}
+
+export function normalizarEmail(valor) {
+  const e = String(valor ?? '').trim().toLowerCase();
+  return e.includes('@') ? e : '';
+}
+
+export function normalizarCpf(valor) {
+  const d = somenteDigitos(valor);
+  return d.length === 11 ? d : '';
+}
+
+// o que identifica o cliente; dado ausente ou inválido não entra na comparação
+export function identificarCliente({ userId, email, telefone, cpf } = {}) {
+  const id = Number(userId);
+  return {
+    userId: Number.isInteger(id) && id > 0 ? id : null,
+    email: normalizarEmail(email),
+    telefone: normalizarTelefone(telefone),
+    cpf: normalizarCpf(cpf)
+  };
+}
+
+function semIdentificacao(c) {
+  return c.userId === null && !c.email && !c.telefone && !c.cpf;
+}
+
+/* true se o cliente já tem um pedido PAGO com este cupom.
+   cupom: { id, code }; ignorarPedidoId: o próprio pedido que está sendo pago. */
+export async function clienteJaUsouCupom(db, cupom, cliente, ignorarPedidoId = null) {
+  if (!cupom || semIdentificacao(cliente)) return false;
+  const telefoneSql = "regexp_replace(coalesce(customer_phone, ''), '\\D', '', 'g')";
+  const result = await db.query(`
+    SELECT id FROM orders
+    WHERE (coupon_id = $1 OR upper(coupon_code) = $2)
+      AND payment_status = ANY($3::text[])
+      AND ($4::int IS NULL OR id <> $4)
+      AND (
+        ($5::int IS NOT NULL AND user_id = $5)
+        OR ($6::text <> '' AND lower(trim(customer_email)) = $6)
+        OR ($7::text <> '' AND (CASE WHEN length(${telefoneSql}) > 11 AND ${telefoneSql} LIKE '55%'
+                                     THEN substr(${telefoneSql}, 3) ELSE ${telefoneSql} END) = $7)
+        OR ($8::text <> '' AND regexp_replace(coalesce(cpf, ''), '\\D', '', 'g') = $8)
+      )
+    LIMIT 1
+  `, [
+    cupom.id ?? null,
+    String(cupom.code || '').toUpperCase(),
+    STATUS_PAGAMENTO_USO_CUPOM,
+    ignorarPedidoId,
+    cliente.userId,
+    cliente.email,
+    cliente.telefone,
+    cliente.cpf
+  ]);
+  return result.rows.length > 0;
+}
+
+// mesmo formato das outras recusas de cupom (respostaErroCupom)
+export const VALIDACAO_CUPOM_JA_USADO = { valido: false, erro: 'coupon_already_used', mensagem: MSG_CUPOM_JA_USADO };

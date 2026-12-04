@@ -7,7 +7,10 @@ import {
   validarCupom,
   calcularDescontoCupom,
   agoraParaCupom,
-  respostaErroCupom
+  respostaErroCupom,
+  identificarCliente,
+  clienteJaUsouCupom,
+  VALIDACAO_CUPOM_JA_USADO
 } from '../utils/cupom.js';
 
 export async function listCoupons(req, res) {
@@ -197,6 +200,20 @@ export async function validateCoupon(req, res) {
     if (!validacao.valido) {
       const status = validacao.erro === 'coupon_not_found' ? 404 : 400;
       return res.status(status).json(respostaErroCupom(validacao, coupon));
+    }
+
+    // um uso por cliente: avisa já ao aplicar (o pedido e o pagamento conferem de novo)
+    if (req.user?.id) {
+      const usuario = await pool.query('SELECT email, phone FROM users WHERE id = $1', [req.user.id]);
+      const cliente = identificarCliente({
+        userId: req.user.id,
+        email: usuario.rows[0]?.email,
+        telefone: usuario.rows[0]?.phone,
+        cpf: req.body.cpf
+      });
+      if (await clienteJaUsouCupom(pool, coupon, cliente)) {
+        return res.status(400).json(respostaErroCupom(VALIDACAO_CUPOM_JA_USADO, coupon));
+      }
     }
 
     res.json({

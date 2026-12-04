@@ -410,7 +410,7 @@ window.aplicarCupom = function () {
   fetch(API + '/api/coupons/validate', {
     method: 'POST',
     headers: Object.assign({ 'Content-Type': 'application/json' }, getAuthHeaders()), credentials: 'include',
-    body: JSON.stringify({ code: codigo, subtotal: subtotal })
+    body: JSON.stringify({ code: codigo, subtotal: subtotal, cpf: cpfDigitado() })
   })
     .then(function (r) { return r.json(); })
     .then(function (data) {
@@ -541,7 +541,25 @@ function atualizarAvisoCupom() {
 
 /* O servidor recusou o cupom nesta forma de pagamento (ex.: o admin mudou o cupom com o cliente no
    checkout). Passa a usar a regra que veio do servidor: o desconto sai da forma em que não vale. */
+// CPF do passo 1, só os números ('' se ainda não foi preenchido)
+function cpfDigitado() {
+  var el = document.getElementById('inputCpf');
+  return el ? el.value.replace(/\D/g, '') : '';
+}
+
+/* Recusa de cupom vinda do servidor (pedido ou pagamento).
+   "Já usou" (um uso por cliente): o cupom sai da tela, com o motivo, e a próxima tentativa
+   cria um pedido sem ele. Forma de pagamento: a tela passa a seguir a regra do servidor. */
 function aplicarRecusaDoCupom(dados) {
+  if (dados && dados.error_code === 'coupon_already_used' && cupomAplicado) {
+    removerCupom();
+    var statusEl = document.getElementById('cupomStatus');
+    if (statusEl) {
+      statusEl.className = 'cupom-status error';
+      statusEl.textContent = dados.message || 'Você já usou este cupom.';
+    }
+    return true;
+  }
   if (!dados || dados.error_code !== 'coupon_payment_method' || !cupomAplicado || !Array.isArray(dados.allowed_payment_methods)) return false;
   cupomAplicado.allowed_payment_methods = dados.allowed_payment_methods.slice();
   atualizarResumo();
@@ -905,6 +923,7 @@ function montarPedido(forma) {
       customer_name: document.getElementById('inputNome').value.trim(),
       customer_email: document.getElementById('inputEmail').value.trim(),
       customer_phone: document.getElementById('inputTelefone').value.trim(),
+      cpf: cpfDigitado(),
       cep: deliveryType === 'delivery' ? document.getElementById('inputCep').value.replace(/\D/g, '') : '',
       address: deliveryType === 'delivery' ? montarEnderecoCompleto() : '',
       number: deliveryType === 'delivery' ? document.getElementById('inputNumero').value.trim() : '',
