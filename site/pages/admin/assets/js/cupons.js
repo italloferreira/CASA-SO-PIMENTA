@@ -11,6 +11,43 @@ function formatMoney(val) {
   return 'R$ ' + Number(val).toFixed(2).replace('.', ',');
 }
 
+function escapeHtml(str) {
+  return String(str == null ? '' : str).replace(/[&<>"']/g, function (m) {
+    return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[m];
+  });
+}
+
+/* Formas de pagamento em que o cupom vale (mesmos valores de orders.payment_method).
+   Backend antigo não manda o campo: lá o cupom valia em todas. */
+var FORMAS_PAGAMENTO = ['pix', 'cartao'];
+var CAMPO_FORMA = { pix: 'cupomPagPix', cartao: 'cupomPagCartao' };
+
+function formasDoCupom(c) {
+  if (!Array.isArray(c.allowed_payment_methods)) return FORMAS_PAGAMENTO.slice();
+  return FORMAS_PAGAMENTO.filter(function (f) { return c.allowed_payment_methods.indexOf(f) !== -1; });
+}
+
+// borda: o fundo cinza do selo some nas linhas zebradas da tabela
+var BORDA_SELO = ' style="border:1px solid var(--color-border)"';
+
+function formatFormas(c) {
+  var formas = formasDoCupom(c);
+  if (formas.length === 1) {
+    return '<span class="badge badge-info"' + BORDA_SELO + '>' + (formas[0] === 'pix' ? 'Só Pix' : 'Só cartão') + '</span>';
+  }
+  return '<span class="badge badge-neutral"' + BORDA_SELO + '>Pix e cartão</span>';
+}
+
+function preencherFormas(formas) {
+  FORMAS_PAGAMENTO.forEach(function (f) {
+    document.getElementById(CAMPO_FORMA[f]).checked = formas.indexOf(f) !== -1;
+  });
+}
+
+function formasMarcadas() {
+  return FORMAS_PAGAMENTO.filter(function (f) { return document.getElementById(CAMPO_FORMA[f]).checked; });
+}
+
 function formatDiscount(c) {
   if (c.discount_type === 'percentage') {
     return Number(c.discount_value).toFixed(2).replace('.', ',') + '%';
@@ -51,8 +88,9 @@ function renderCoupons() {
     var activeBadge = c.is_active && !expired ? '<span class="badge badge-success">Ativo</span>' : '<span class="badge badge-danger">' + (expired ? 'Expirado' : 'Inativo') + '</span>';
     var usesInfo = c.max_uses ? (c.times_used + '/' + c.max_uses) : c.times_used;
     return '<tr>' +
-      '<td data-label="Código"><strong>' + c.code + '</strong></td>' +
+      '<td data-label="Código"><strong>' + escapeHtml(c.code) + '</strong></td>' +
       '<td data-label="Desconto">' + formatDiscount(c) + '</td>' +
+      '<td data-label="Vale no">' + formatFormas(c) + '</td>' +
       '<td data-label="Mínimo">' + (c.min_order_amount ? formatMoney(c.min_order_amount) : '—') + '</td>' +
       '<td data-label="Usos">' + usesInfo + '</td>' +
       '<td data-label="Validade">' + expires + '</td>' +
@@ -66,7 +104,7 @@ function renderCoupons() {
 
   container.innerHTML =
     '<table class="admin-table"><thead><tr>' +
-    '<th>Código</th><th>Desconto</th><th>Mínimo</th><th>Usos</th><th>Validade</th><th>Status</th><th>Ações</th>' +
+    '<th>Código</th><th>Desconto</th><th>Vale no</th><th>Mínimo</th><th>Usos</th><th>Validade</th><th>Status</th><th>Ações</th>' +
     '</tr></thead><tbody>' + rows + '</tbody></table>';
 }
 
@@ -94,11 +132,14 @@ function openModal(id) {
     document.getElementById('cupomMaxUses').value = c.max_uses || '';
     document.getElementById('cupomExpires').value = c.expires_at ? c.expires_at.split('T')[0] : '';
     document.getElementById('cupomActive').checked = c.is_active !== false;
+    preencherFormas(formasDoCupom(c));
   } else {
     document.getElementById('modalTitle').textContent = 'Novo Cupom';
     document.getElementById('cupomForm').reset();
     document.getElementById('cupomIndex').value = '';
     document.getElementById('cupomActive').checked = true;
+    // cupom novo vale só no Pix; o cartão é liberado marcando a opção
+    preencherFormas(['pix']);
   }
   atualizarUnidadeDesconto();
 }
@@ -147,11 +188,18 @@ document.addEventListener('DOMContentLoaded', function () {
       min_order_amount: document.getElementById('cupomMinOrder').value ? Number(document.getElementById('cupomMinOrder').value) : null,
       max_uses: document.getElementById('cupomMaxUses').value ? Number(document.getElementById('cupomMaxUses').value) : null,
       expires_at: document.getElementById('cupomExpires').value || null,
-      is_active: document.getElementById('cupomActive').checked
+      is_active: document.getElementById('cupomActive').checked,
+      allowed_payment_methods: formasMarcadas()
     };
 
     if (!payload.code || !payload.discount_type || !payload.discount_value) {
       showToast('Preencha código, tipo e valor do desconto.', 'error');
+      return;
+    }
+
+    if (payload.allowed_payment_methods.length === 0) {
+      showToast('Marque pelo menos uma forma de pagamento (Pix ou Cartão).', 'error');
+      document.getElementById('cupomPagPix').focus();
       return;
     }
 

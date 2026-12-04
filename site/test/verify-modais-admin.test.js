@@ -294,7 +294,8 @@ test('cupons: salvar continua enviando os mesmos dados para a API', async () => 
   const post = p.chamadas.find((c) => c.method === 'POST');
   assert.deepEqual(post, {
     method: 'POST', caminho: '/api/coupons',
-    body: { code: 'PIM10', discount_type: 'percentage', discount_value: 10, min_order_amount: null, max_uses: 50, expires_at: null, is_active: false }
+    // allowed_payment_methods: cupom novo vale só no Pix (regra de cupom por forma de pagamento)
+    body: { code: 'PIM10', discount_type: 'percentage', discount_value: 10, min_order_amount: null, max_uses: 50, expires_at: null, is_active: false, allowed_payment_methods: ['pix'] }
   });
   await tick();
   assert.ok(!p.aberto('modal'), 'fecha depois de salvar');
@@ -343,3 +344,75 @@ for (const [pag, rota, item] of [['kits', '/api/kits', { id: 1, name: 'Kit Churr
     assert.ok(!p.aberto('confirmModal'));
   });
 }
+
+/* ---------------------------------------------------------------- cupons: formas de pagamento */
+
+const CUPONS_FORMAS = {
+  '/api/coupons': {
+    coupons: [
+      { id: 7, code: 'SOPIX', discount_type: 'percentage', discount_value: 10, is_active: true, times_used: 0, allowed_payment_methods: ['pix'] },
+      { id: 8, code: 'TODOS', discount_type: 'fixed', discount_value: 5, is_active: true, times_used: 2, allowed_payment_methods: ['pix', 'cartao'] },
+      { id: 9, code: 'SOCARTAO', discount_type: 'fixed', discount_value: 5, is_active: true, times_used: 0, allowed_payment_methods: ['cartao'] },
+      // backend antigo: sem o campo (lá o cupom valia em todas as formas)
+      { id: 10, code: 'VELHO', discount_type: 'fixed', discount_value: 5, is_active: true, times_used: 0 }
+    ]
+  }
+};
+
+test('cupons: lista mostra onde cada cupom vale', async () => {
+  const p = montarPagina('cupons', CUPONS_FORMAS);
+  await tick();
+  const tabela = p.el('tableContainer').innerHTML;
+  assert.ok(tabela.includes('<th>Vale no</th>'));
+  const linha = (code) => tabela.split('<tr>').find((l) => l.includes('<strong>' + code + '</strong>'));
+  assert.ok(linha('SOPIX').includes('>Só Pix<'));
+  assert.ok(linha('TODOS').includes('>Pix e cartão<'));
+  assert.ok(linha('SOCARTAO').includes('>Só cartão<'));
+  assert.ok(linha('VELHO').includes('>Pix e cartão<'));
+});
+
+test('cupons: novo cupom vem só com Pix marcado; marcar Cartão envia as duas formas', async () => {
+  const p = montarPagina('cupons', CUPONS_FORMAS);
+  await tick();
+  p.el('btnNovoCupom').disparar('click');
+  assert.equal(p.el('cupomPagPix').checked, true);
+  assert.equal(p.el('cupomPagCartao').checked, false);
+  p.el('cupomCode').value = 'novo';
+  p.el('cupomDiscount').value = '5';
+  p.el('cupomPagCartao').checked = true;
+  p.el('cupomForm').disparar('submit');
+  const post = p.chamadas.find((c) => c.method === 'POST');
+  assert.deepEqual(post.body.allowed_payment_methods, ['pix', 'cartao']);
+});
+
+test('cupons: editar carrega as formas salvas e envia o que foi marcado', async () => {
+  const p = montarPagina('cupons', CUPONS_FORMAS);
+  await tick();
+  p.ctx.editCupom(8);
+  assert.equal(p.el('cupomPagPix').checked, true);
+  assert.equal(p.el('cupomPagCartao').checked, true);
+  p.ctx.editCupom(9);
+  assert.equal(p.el('cupomPagPix').checked, false);
+  assert.equal(p.el('cupomPagCartao').checked, true);
+  p.ctx.editCupom(7);
+  assert.equal(p.el('cupomPagCartao').checked, false);
+  p.el('cupomPagCartao').checked = true;
+  p.el('cupomPagPix').checked = false;
+  p.el('cupomForm').disparar('submit');
+  const put = p.chamadas.find((c) => c.method === 'PUT');
+  assert.equal(put.caminho, '/api/coupons/7');
+  assert.deepEqual(put.body.allowed_payment_methods, ['cartao']);
+});
+
+test('cupons: sem nenhuma forma marcada não salva e avisa', async () => {
+  const p = montarPagina('cupons', CUPONS_FORMAS);
+  const toasts = [];
+  p.ctx.showToast = (msg, tipo) => toasts.push([msg, tipo]);
+  await tick();
+  p.ctx.editCupom(7);
+  p.el('cupomPagPix').checked = false;
+  p.el('cupomForm').disparar('submit');
+  assert.ok(!p.chamadas.some((c) => c.method === 'PUT' || c.method === 'POST'), 'não chama a API');
+  assert.deepEqual(toasts, [['Marque pelo menos uma forma de pagamento (Pix ou Cartão).', 'error']]);
+  assert.ok(p.aberto('modal'), 'o modal continua aberto');
+});
