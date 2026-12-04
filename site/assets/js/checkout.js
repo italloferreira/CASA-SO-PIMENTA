@@ -965,6 +965,7 @@ function obterPedido(pedido) {
     .then(function (data) {
       if (!data.success) throw Object.assign(new Error(data.message || 'Erro ao criar pedido.'), { dados: data });
       pedidoCriado = { id: data.order.id, total: Number(data.order.total), assinatura: JSON.stringify(pedido.payload) };
+      pedidoCriado.compra = dadosDaCompra(pedido.payload); // para o evento de compra (pixels)
       return pedidoCriado;
     });
 }
@@ -1039,6 +1040,7 @@ window.enviarPagamentoCartao = async function (dados) {
       if (window.atualizarBadgeCarrinho) window.atualizarBadgeCarrinho();
       // valor que o servidor mandou ao Mercado Pago (backend antigo não devolve: usa o da tela)
       var valorCobrado = typeof data.amount === 'number' ? data.amount : dados.amount;
+      rastrearCompra(valorCobrado);
       mostrarTelaConfirmacao({ metodo: 'cartao', pedidoId: pedidoCriado.id, total: valorCobrado, status: data.statusDetail || data.status });
     } else if (data.status === 'in_process' || data.status === 'pending') {
       mostrarLoading(false);
@@ -1095,6 +1097,7 @@ async function enviarPagamentoPix() {
         ? 'Combinar frete com vendedor'
         : montarEnderecoCompleto() + ', ' + document.getElementById('inputCidade').value.trim() + '/' + document.getElementById('inputEstado').value.trim();
     // valor do QR Code devolvido pelo servidor (backend antigo não devolve: usa o da tela)
+    valorCobradoPix = typeof data.amount === 'number' ? data.amount : getTotalFinal();
     document.getElementById('confirmacaoTotal').textContent = formatarPreco(typeof data.amount === 'number' ? data.amount : getTotalFinal());
     document.getElementById('confirmacaoPix').style.display = '';
 
@@ -1134,6 +1137,7 @@ function iniciarPollingPix(paymentId) {
       if (data.status === 'approved' || data.status === 'processed') {
         clearInterval(pixPollingInterval);
         pixPollingInterval = null;
+        rastrearCompra(valorCobradoPix);
         localStorage.removeItem('carrinho');
         if (window.atualizarBadgeCarrinho) window.atualizarBadgeCarrinho();
         document.getElementById('confirmacaoPagamento').textContent = 'PIX - Pago';
@@ -1460,6 +1464,54 @@ function criarPedidoESubmeterCartao(formData, email, cpf, pmId) {
     });
 }
 
+/* ===== Rastreamento (pixels: Meta, Google, Clarity) =====
+   window.rastrear vem do rastreamento.js e só envia com o consentimento do visitante.
+   begin_checkout: uma vez, ao abrir o checkout com itens no carrinho.
+   purchase: só com o pagamento APROVADO (cartão approved/processed ou Pix confirmado no polling),
+   com o valor cobrado de fato. Itens, frete e cupom vêm do pedido criado (pedidoCriado.compra,
+   guardado antes de o carrinho ser apagado): o cupom só vai se foi aplicado no pedido (cupom só Pix
+   não vai na compra no cartão). Nenhum dado do cliente vai junto, e o rastreamento.js não repete
+   a compra de um mesmo pedido. O rastreamento nunca interrompe o checkout. */
+var valorCobradoPix = null; // valor do QR Code do Pix, usado quando o pagamento for confirmado
+
+function dadosDaCompra(payload) {
+  return {
+    itens: payload.items.map(function (item) {
+      return {
+        id: item.kit_id || item.product_id,
+        tipo: item.kit_id ? 'kit' : 'produto',
+        nome: item.item_name,
+        preco: item.unit_price,
+        quantidade: item.quantity
+      };
+    }),
+    frete: payload.shipping_amount || 0,
+    cupom: payload.coupon_code || ''
+  };
+}
+
+function rastrearInicioCheckout() {
+  try {
+    if (typeof window.rastrear !== 'function' || !getUsuario()) return;
+    var carrinho = getCarrinho();
+    if (carrinho.length > 0) window.rastrear('begin_checkout', { itens: carrinho });
+  } catch (e) { /* ignora */ }
+}
+
+function rastrearCompra(valorCobrado) {
+  try {
+    if (typeof window.rastrear !== 'function' || !pedidoCriado || !pedidoCriado.compra) return;
+    var compra = pedidoCriado.compra;
+    window.rastrear('purchase', {
+      pedidoId: pedidoCriado.id,
+      valor: valorCobrado,
+      frete: compra.frete,
+      cupom: compra.cupom,
+      itens: compra.itens
+    });
+  } catch (e) { /* ignora */ }
+}
+
 function mostrarWhatsAppConfirmacao() {
   document.getElementById('confirmacaoWhatsApp').style.display = '';
   document.getElementById('whatsappPedidoId').textContent = pedidoCriado ? pedidoCriado.id : '';
@@ -1511,6 +1563,7 @@ document.addEventListener('DOMContentLoaded', function () {
 
   carregarPerfil();
   atualizarResumo();
+  rastrearInicioCheckout();
   inicializarMercadoPago();
   if (typeof window.carregarDisponibilidade === 'function') {
     window.carregarDisponibilidade();
