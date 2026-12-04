@@ -62,7 +62,7 @@ window.MARCAS = [
      ex.: 'abcd1234ef'. Fica no Clarity em Settings > Overview (Project ID). */
 window.RASTREAMENTO = {
   metaPixelId: '165650165331755',
-  googleTagIds: [],
+  googleTagIds: ['G-RS6PFGM837'],
   googleAdsConversaoCompra: '',
   clarityProjectId: ''
 };
