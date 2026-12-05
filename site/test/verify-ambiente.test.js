@@ -60,13 +60,13 @@ class XhrFalso {
   }
 }
 
+const LINHA_API_TESTE = /var API_TESTE_URL = '[^']*';/;
+
 /* Roda o config.js como no navegador, num endereço (host) qualquer */
 function carregar(host, { apiTeste = '', protocolo = 'https:', semConfig = false } = {}) {
-  let codigo = CONFIG_JS;
-  if (apiTeste) {
-    assert.ok(codigo.includes("var API_TESTE_URL = '';"), 'config.js deve ter a linha var API_TESTE_URL = \'\';');
-    codigo = codigo.replace("var API_TESTE_URL = '';", "var API_TESTE_URL = '" + apiTeste + "';");
-  }
+  // cada teste escolhe o cenário (com ou sem API de teste), seja qual for o valor gravado no config.js
+  assert.match(CONFIG_JS, LINHA_API_TESTE, 'config.js deve ter a linha var API_TESTE_URL = \'...\';');
+  const codigo = CONFIG_JS.replace(LINHA_API_TESTE, "var API_TESTE_URL = '" + apiTeste + "';");
   const origem = protocolo + '//' + host;
   const chamadasFetch = [];
   const beacons = [];
@@ -149,8 +149,20 @@ test('API por ambiente: produção e local iguais a antes; teste usa a API de te
   assert.equal(carregar('localhost', { apiTeste, protocolo: 'http:' }).ctx.API_BASE_URL, 'http://localhost:3333');
 });
 
-test('config.js de fábrica: API de teste vazia', () => {
-  assert.equal(carregar(PREVIEW).ctx.API_TESTE_URL, '');
+test('config.js: a API de teste gravada é vazia ou uma URL https sem barra no fim, e nunca a de produção', () => {
+  const valor = CONFIG_JS.match(LINHA_API_TESTE)[0].match(/'([^']*)'/)[1];
+  if (valor === '') return;
+  assert.match(valor, /^https:\/\/[a-z0-9.-]+$/i, valor);
+  assert.notEqual(valor, 'https://casa-so-pimenta-api.onrender.com', 'a API de teste não pode ser a de produção');
+});
+
+test('o config.js gravado: preview usa a API de teste configurada; produção continua na API de produção', () => {
+  const valor = CONFIG_JS.match(LINHA_API_TESTE)[0].match(/'([^']*)'/)[1];
+  // carrega o arquivo exatamente como está gravado (sem trocar a linha)
+  const preview = carregar(PREVIEW, { apiTeste: valor });
+  const prod = carregar('www.casasopimenta.com.br', { apiTeste: valor });
+  assert.equal(preview.ctx.API_BASE_URL, valor || 'https://casa-so-pimenta-api.onrender.com');
+  assert.equal(prod.ctx.API_BASE_URL, 'https://casa-so-pimenta-api.onrender.com');
 });
 
 /* ── Produção e local: nada muda ── */

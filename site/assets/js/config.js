@@ -84,7 +84,7 @@ var API_PRODUCAO_URL = 'https://casa-so-pimenta-api.onrender.com';
 /* URL da API de teste, sem barra no fim (ex.: 'https://casa-so-pimenta-api-teste.onrender.com').
    Vazia = os previews só leem da produção. Ao preencher, coloque a mesma URL também no
    vercel.json (Content-Security-Policy-Report-Only: connect-src e img-src); um teste confere. */
-var API_TESTE_URL = '';
+var API_TESTE_URL = 'https://casa-so-pimenta-api-teste.onrender.com';
 
 window.AMBIENTE = (function () {
   var host = String((window.location && window.location.hostname) || '').toLowerCase().replace(/\.$/, '');
