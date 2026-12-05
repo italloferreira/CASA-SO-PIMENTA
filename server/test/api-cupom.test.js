@@ -204,12 +204,16 @@ test('pedido no Pix com cupom só Pix: desconto do cupom, sem desconto Pix, cont
 
 test('pedido no cartão com cupom só Pix: 400 com a mensagem, sem pedido e sem contar uso', async () => {
   const antes = (await cupomNoBanco(COD.soPix)).times_used;
-  const qtd = (await pool.query('SELECT COUNT(*)::int AS n FROM orders')).rows[0].n;
+  // só os pedidos deste arquivo: os outros arquivos de teste criam pedidos ao mesmo tempo
+  const contarPedidos = async () => (await pool.query(
+    "SELECT COUNT(*)::int AS n FROM orders WHERE customer_name = 'Teste Cupom' AND coupon_code = $1", [COD.soPix]
+  )).rows[0].n;
+  const qtd = await contarPedidos();
   const r = await criarPedido({ payment_method: 'cartao', coupon_code: COD.soPix });
   assert.equal(r.status, 400);
   assert.deepEqual(r.body, { success: false, message: MSG_SO_PIX, error_code: 'coupon_payment_method', allowed_payment_methods: ['pix'] });
   assert.equal((await cupomNoBanco(COD.soPix)).times_used, antes, 'cupom recusado não conta uso');
-  assert.equal((await pool.query('SELECT COUNT(*)::int AS n FROM orders')).rows[0].n, qtd);
+  assert.equal(await contarPedidos(), qtd);
 });
 
 test('pedido no cartão com cupom liberado para cartão: desconto aplicado e uso contado', async () => {

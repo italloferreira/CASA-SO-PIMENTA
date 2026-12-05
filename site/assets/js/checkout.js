@@ -70,12 +70,16 @@ function mostrarErro(idCampo, mensagem) {
   if (input) input.classList.add('erro');
 }
 
-function mostrarErroInline(mensagem) {
+// tipo 'info': aviso neutro (pagamento em análise, já em andamento), sem cara de erro
+function mostrarErroInline(mensagem, tipo) {
   var existing = document.querySelector('.erro-inline-pagamento');
   if (existing) existing.remove();
   var div = document.createElement('div');
   div.className = 'erro-inline-pagamento';
-  div.style.cssText = 'background:#fde8e8;color:#860000;padding:12px;border-radius:6px;margin-top:12px;font-size:14px;';
+  div.style.cssText = tipo === 'info'
+    ? 'background:#fff3cd;color:#664d03;padding:12px;border-radius:6px;margin-top:12px;font-size:14px;'
+    : 'background:#fde8e8;color:#860000;padding:12px;border-radius:6px;margin-top:12px;font-size:14px;';
+  div.setAttribute('role', tipo === 'info' ? 'status' : 'alert');
   div.textContent = mensagem;
   var target = document.getElementById('detalhesCartao') || document.querySelector('.pagamento-opcoes');
   if (target) target.parentNode.insertBefore(div, target.nextSibling);
@@ -1049,6 +1053,8 @@ window.enviarPagamentoCartao = async function (dados) {
         redirecionarSessaoExpirada();
         return;
       }
+      // já pago, em análise, em andamento ou cancelado: nada é cobrado de novo
+      if (tratarRespostaDoPagamento(data, 'cartao')) return;
       console.error('Server error:', data);
       aplicarRecusaDoCupom(data);
       throw new Error(data.message || 'Erro ao processar pagamento.');
@@ -1064,7 +1070,7 @@ window.enviarPagamentoCartao = async function (dados) {
     } else if (data.status === 'in_process' || data.status === 'pending') {
       mostrarLoading(false);
       isSubmitting = false;
-      mostrarErroInline('Pagamento em an\u00e1lise. Voc\u00ea receber\u00e1 um e-mail de confirma\u00e7\u00e3o.');
+      mostrarErroInline(MSG_PAGAMENTO_EM_ANALISE, 'info');
     } else {
       mostrarLoading(false);
       isSubmitting = false;
@@ -1096,6 +1102,8 @@ async function enviarPagamentoPix() {
         redirecionarSessaoExpirada();
         return;
       }
+      // já pago, em análise, em andamento ou cancelado: nada é cobrado de novo
+      if (tratarRespostaDoPagamento(data, 'pix')) return;
       aplicarRecusaDoCupom(data);
       throw new Error(data.message || 'Erro ao gerar PIX.');
     }
@@ -1133,7 +1141,7 @@ async function enviarPagamentoPix() {
       mostrarWhatsAppConfirmacao();
     }
 
-    iniciarPollingPix(data.paymentId);
+    iniciarPollingPix(data.paymentId, data.expiresAt);
   } catch (e) {
     mostrarLoading(false);
     // libera nova tentativa: o mesmo pedido é reaproveitado se nada mudou na tela
@@ -1142,8 +1150,12 @@ async function enviarPagamentoPix() {
   }
 }
 
-function iniciarPollingPix(paymentId) {
+// expiraEm: vencimento do Pix enviado pelo servidor; a consulta vai até ele (backend antigo: 30 minutos)
+function iniciarPollingPix(paymentId, expiraEm) {
   if (pixPollingInterval) clearInterval(pixPollingInterval);
+  var duracao = 30 * 60 * 1000;
+  var vence = expiraEm ? new Date(expiraEm).getTime() : NaN;
+  if (!isNaN(vence)) duracao = Math.min(Math.max(vence - Date.now(), 0) + 2 * 60 * 1000, 3 * 60 * 60 * 1000);
 
   pixPollingInterval = setInterval(async function () {
     try {
@@ -1175,7 +1187,56 @@ function iniciarPollingPix(paymentId) {
       clearInterval(pixPollingInterval);
       pixPollingInterval = null;
     }
-  }, 30 * 60 * 1000);
+  }, duracao);
+}
+
+/* ===== Respostas das travas de pagamento =====
+   O servidor recusa ANTES de cobrar: pedido já pago, pagamento em análise ou em andamento, Pix
+   ainda valendo e pedido cancelado. Nada disso é erro do cliente nem cobra de novo: a tela explica o
+   que houve. "Já pago" mostra a confirmação (é uma compra aprovada; rastrearCompra não repete o
+   mesmo pedido). Backend antigo não manda esses error_code: cai no tratamento de erro de antes. */
+var MSG_PAGAMENTO_EM_ANALISE = 'Pagamento em análise. Você receberá um e-mail de confirmação; não é preciso pagar de novo.';
+var MSG_PEDIDO_CANCELADO = 'Este pedido foi cancelado e não pode mais ser pago. Confirme de novo para fazer um novo pedido.';
+var AVISOS_DE_PAGAMENTO = ['payment_in_review', 'payment_in_progress', 'pix_pending', 'payment_check_unavailable'];
+
+// devolve true quando a resposta foi tratada aqui
+function tratarRespostaDoPagamento(dados, forma) {
+  var codigo = dados && dados.error_code;
+  if (codigo === 'order_already_paid') {
+    mostrarPagamentoJaConfirmado(dados, forma);
+    return true;
+  }
+  if (AVISOS_DE_PAGAMENTO.indexOf(codigo) !== -1) {
+    mostrarLoading(false);
+    isSubmitting = false;
+    mostrarErroInline(dados.message || MSG_PAGAMENTO_EM_ANALISE, 'info');
+    return true;
+  }
+  if (codigo === 'order_cancelled') {
+    // pedido cancelado não volta: a próxima tentativa cria um pedido novo
+    pedidoCriado = null;
+    mostrarLoading(false);
+    isSubmitting = false;
+    mostrarErroInline(MSG_PEDIDO_CANCELADO);
+    return true;
+  }
+  return false;
+}
+
+function mostrarPagamentoJaConfirmado(dados, forma) {
+  var metodo = dados.payment_method === 'pix' || dados.payment_method === 'cartao' ? dados.payment_method : forma;
+  var valor = typeof dados.amount === 'number' ? dados.amount : (pedidoCriado ? pedidoCriado.total : getTotalFinal());
+  if (pixPollingInterval) {
+    clearInterval(pixPollingInterval);
+    pixPollingInterval = null;
+  }
+  rastrearCompra(valor);
+  mostrarTelaConfirmacao({ metodo: metodo, pedidoId: pedidoCriado ? pedidoCriado.id : '', total: valor });
+  if (metodo !== 'cartao') {
+    document.getElementById('confirmacaoPagamento').textContent = 'PIX - Pago';
+    var subtitle = document.querySelector('.confirmacao-subtitle');
+    if (subtitle) subtitle.textContent = 'Pagamento confirmado! Pedido #' + (pedidoCriado ? pedidoCriado.id : '') + ' pago.';
+  }
 }
 
 function mostrarTelaConfirmacao(dados) {
@@ -1517,9 +1578,13 @@ function rastrearInicioCheckout() {
   } catch (e) { /* ignora */ }
 }
 
+var comprasRastreadas = {}; // pedidos cuja compra já saiu nesta página
+
 function rastrearCompra(valorCobrado) {
   try {
     if (typeof window.rastrear !== 'function' || !pedidoCriado || !pedidoCriado.compra) return;
+    if (comprasRastreadas[pedidoCriado.id]) return;
+    comprasRastreadas[pedidoCriado.id] = true;
     var compra = pedidoCriado.compra;
     window.rastrear('purchase', {
       pedidoId: pedidoCriado.id,

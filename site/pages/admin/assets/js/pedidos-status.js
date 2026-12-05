@@ -168,10 +168,65 @@ export function htmlCaixaCodigo(order, ui, variante) {
   '</form>';
 }
 
+/* ===== Pagamento a conferir =====
+   O servidor grava orders.payment_review quando recebe um pagamento que não pode confirmar sozinho
+   (valor diferente do pedido, segundo pagamento do mesmo pedido, pagamento de pedido cancelado).
+   O status do pedido não muda (continua um dos de sempre): o aviso aparece por cima, na tabela e
+   no drawer, até alguém conferir no Mercado Pago. */
+export const FILTRO_CONFERENCIA = 'pagamento_a_conferir';
+
+export const MOTIVOS_CONFERENCIA = {
+  valor_divergente: {
+    titulo: 'Valor pago diferente do total do pedido',
+    dica: 'O pedido não foi marcado como pago. Confira o pagamento no painel do Mercado Pago antes de mudar o status; se o valor estiver errado, devolva pelo Mercado Pago e combine com o cliente.'
+  },
+  pagamento_duplicado: {
+    titulo: 'Pedido pago mais de uma vez',
+    dica: 'O pedido já estava pago por outro pagamento. Confira no painel do Mercado Pago e devolva o pagamento a mais.'
+  },
+  pago_em_pedido_cancelado: {
+    titulo: 'Pagamento recebido em pedido cancelado',
+    dica: 'O pedido estava cancelado quando o pagamento chegou. Confira no painel do Mercado Pago e devolva o valor ou combine com o cliente.'
+  }
+};
+
+export function precisaConferirPagamento(order) {
+  return !!(order && order.payment_review);
+}
+
+function motivoConferencia(order) {
+  return MOTIVOS_CONFERENCIA[order.payment_review] || { titulo: 'Pagamento a conferir', dica: 'Confira o pagamento no painel do Mercado Pago.' };
+}
+
+function formatarReais(valor) {
+  if (valor === null || valor === undefined || valor === '' || !isFinite(Number(valor))) return '—';
+  return 'R$ ' + Number(valor).toFixed(2).replace('.', ',');
+}
+
+/* selo na célula de status da tabela */
+export function htmlSeloConferencia(order) {
+  if (!precisaConferirPagamento(order)) return '';
+  return '<span class="badge badge-danger selo-conferencia" title="' + escapeHtml(motivoConferencia(order).titulo) + '">Conferir pagamento</span>';
+}
+
+/* quadro com os detalhes no drawer */
+export function htmlConferenciaPagamento(order) {
+  if (!precisaConferirPagamento(order)) return '';
+  var motivo = motivoConferencia(order);
+  var quando = formatarDataHora(order.payment_review_at);
+  return '<div class="conferencia-pagamento" role="alert">' +
+    '<strong class="conferencia-titulo">Conferir pagamento: ' + escapeHtml(motivo.titulo) + '</strong>' +
+    '<p>O Mercado Pago informou um pagamento de <strong>' + formatarReais(order.payment_review_amount) + '</strong>' +
+      ' (total do pedido: ' + formatarReais(order.total) + ')' + (quando ? ' em ' + escapeHtml(quando) : '') + '.</p>' +
+    '<p>Pagamento no Mercado Pago: <code>' + (escapeHtml(order.payment_review_external_id) || '—') + '</code></p>' +
+    '<p class="conferencia-dica">' + escapeHtml(motivo.dica) + '</p>' +
+  '</div>';
+}
+
 /* conteúdo da célula "Status" da tabela */
 export function htmlCelulaStatus(order, ui) {
   ui = ui || {};
-  var html = '<div class="status-celula">';
+  var html = '<div class="status-celula">' + htmlSeloConferencia(order);
   if (statusFinal(order)) {
     html += htmlSeloFinal(order);
   } else {

@@ -21,12 +21,16 @@ import couponRoutes from './routes/couponRoutes.js';
 import settingsRoutes from './routes/settingsRoutes.js';
 import melhorEnvioRoutes from './routes/melhorEnvioRoutes.js';
 import cartRoutes from './routes/cartRoutes.js';
+import cspReportRoutes from './routes/cspReportRoutes.js';
 import { getMpPublicKey } from './controllers/paymentController.js';
 import { getSitemap, getMerchantFeed } from './controllers/seoController.js';
 import { getCatalogo } from './controllers/catalogoController.js';
 
 import { createTables } from './database/schema.js';
 import { seedDatabase } from './database/seed.js';
+import { pool } from './database/connection.js';
+import { copiarCatalogoSeVazio } from './database/copiarCatalogo.js';
+import { criarVerificadorDeOrigem } from './utils/origensPermitidas.js';
 
 dotenv.config();
 
@@ -36,19 +40,18 @@ app.set('trust proxy', 1);
 
 const PORT = process.env.PORT || 3333;
 
-const allowedOrigins = (process.env.ALLOWED_ORIGINS || process.env.FRONTEND_URL || 'http://localhost:5500')
-  .split(',')
-  .map(function (o) { return o.trim(); })
-  .filter(Boolean);
-
-function isOriginAllowed(origin) {
-  if (!origin) return true;
-  if (allowedOrigins.indexOf(origin) !== -1) return true;
-  if (process.env.NODE_ENV !== 'production') return true;
-  return false;
-}
+// ALLOWED_ORIGINS (lista exata) e, só no ambiente de teste, ALLOWED_ORIGIN_PATTERNS (previews da Vercel)
+const isOriginAllowed = criarVerificadorDeOrigem({
+  allowedOrigins: process.env.ALLOWED_ORIGINS || process.env.FRONTEND_URL || 'http://localhost:5500',
+  allowedOriginPatterns: process.env.ALLOWED_ORIGIN_PATTERNS,
+  nodeEnv: process.env.NODE_ENV
+});
 
 app.use(helmet());
+
+// relatórios da Content-Security-Policy do site (vercel.json). Fica antes do CORS e do morgan:
+// o navegador manda de qualquer página (inclusive dos previews) e a rota já resume cada relatório no log
+app.use('/api/csp-report', cspReportRoutes);
 
 app.use(cors({
   origin: function (origin, callback) {
@@ -165,6 +168,10 @@ async function start() {
     if (process.env.NODE_ENV === 'production' || process.env.RUN_MIGRATIONS === 'true') {
       await createTables();
       await seedDatabase();
+    }
+    // ambiente de teste: banco vazio recebe o catálogo público de COPIAR_CATALOGO_DE (nunca derruba o boot)
+    if (process.env.COPIAR_CATALOGO_DE) {
+      await copiarCatalogoSeVazio(pool);
     }
     app.listen(PORT, () => {
       console.log(`Servidor rodando em http://localhost:${PORT}`);

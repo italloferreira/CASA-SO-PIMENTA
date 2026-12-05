@@ -7,6 +7,9 @@
 
    Como funciona:
    - Sem nenhum ID configurado: não faz nada (nenhuma requisição, nenhum aviso). O site fica igual.
+   - Fora da produção (preview da Vercel, localhost, qualquer endereço que não seja
+     casasopimenta.com.br ou www.casasopimenta.com.br): também não faz nada, como se não houvesse
+     ID, para os testes não sujarem as estatísticas. O ambiente vem de window.AMBIENTE (config.js).
    - Com algum ID: mostra o aviso de cookies no rodapé da tela. As ferramentas só carregam depois
      do "Aceitar". A escolha fica no localStorage (CHAVE_CONSENTIMENTO) e o aviso não volta.
      O link "Preferências de cookies" (criado aqui no rodapé) reabre o aviso para mudar de ideia.
@@ -72,6 +75,7 @@
   };
 
   var cfg = lerConfiguracao(window.RASTREAMENTO);
+  if (!naProducao()) cfg.ativo = false; // preview e local: nenhuma ferramenta, nenhum evento, nenhum aviso
   var paginaExcluida = PAGINAS_SEM_RASTREAMENTO.test(caminhoAtual());
   var escolhaEmMemoria = null;    // vale quando o localStorage não funciona (modo privado antigo)
   var ferramentasCarregadas = false;
@@ -147,6 +151,14 @@
       clarity: clarity,
       ativo: !!(meta || google.length || clarity)
     };
+  }
+
+  // mesma regra do config.js; sem o config.js, decide pelo endereço da página
+  function naProducao() {
+    if (typeof window.AMBIENTE === 'string') return window.AMBIENTE === 'producao';
+    var host = '';
+    try { host = String(window.location.hostname || '').toLowerCase().replace(/\.$/, ''); } catch (e) { /* sem location */ }
+    return host === 'casasopimenta.com.br' || host === 'www.casasopimenta.com.br';
   }
 
   /* ── Consentimento ── */

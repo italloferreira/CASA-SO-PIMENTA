@@ -488,3 +488,56 @@ test('painel: filtro de status e busca continuam funcionando', async () => {
   assert.ok(p.tabela().includes('<strong>#1043</strong>'));
   assert.ok(!p.tabela().includes('<strong>#1041</strong>'));
 });
+
+/* ---------------------------------------------------------------- pagamento a conferir */
+/* orders.payment_review: o servidor recebeu um pagamento que não confirma sozinho (valor diferente,
+   pagamento duplicado, pedido cancelado). O status continua um dos de sempre; o aviso fica por cima. */
+
+const EM_CONFERENCIA = {
+  id: 1039, customer_name: 'Bia Rocha', customer_email: 'bia@exemplo.com', customer_phone: '', total: '95.00',
+  created_at: '2026-11-20T10:00:00Z', delivery_type: 'delivery', status: 'pending', payment_status: 'pending',
+  payment_review: 'valor_divergente', payment_review_amount: '10.00', payment_review_external_id: 'ORD01<b>X</b>',
+  payment_review_at: '2026-11-20T10:05:00Z', items: []
+};
+
+test('conferência de pagamento: sem aviso, a célula de status continua igual', () => {
+  const o = pedido({ status: 'preparing' });
+  assert.equal(status.htmlSeloConferencia(o), '');
+  assert.equal(status.htmlConferenciaPagamento(o), '');
+  assert.ok(status.htmlCelulaStatus(o).startsWith('<div class="status-celula"><div class="status-linha">'));
+});
+
+test('conferência de pagamento: selo na tabela e quadro no drawer, com valores e id escapados', async () => {
+  const p = montarPainel();
+  p.pendente('/api/orders').resolve(PEDIDOS().concat([EM_CONFERENCIA]));
+  await tick();
+  assert.ok(p.linha(1039).includes('Conferir pagamento'));
+  assert.ok(p.linha(1039).includes('title="Valor pago diferente do total do pedido"'));
+  assert.deepEqual(opcoes(p.linha(1039)), ['pending', 'confirmed', 'cancelled'], 'o seletor de status segue a máquina de estados');
+  for (const id of [1040, 1041, 1042, 1043]) assert.ok(!p.linha(id).includes('Conferir pagamento'), String(id));
+
+  p.ctx.openDetail(1039);
+  const d = p.drawer();
+  assert.ok(d.includes('Conferir pagamento: Valor pago diferente do total do pedido'));
+  assert.ok(d.includes('<strong>R$ 10,00</strong>') && d.includes('total do pedido: R$ 95,00'));
+  assert.ok(d.includes('ORD01&lt;b&gt;X&lt;/b&gt;') && !d.includes('<b>X</b>'));
+  assert.ok(d.includes('não foi marcado como pago'));
+  for (const motivo of ['pagamento_duplicado', 'pago_em_pedido_cancelado', 'motivo_novo']) {
+    assert.ok(status.htmlConferenciaPagamento({ ...EM_CONFERENCIA, payment_review: motivo }).includes('conferencia-pagamento'), motivo);
+  }
+});
+
+test('conferência de pagamento: filtro "Pagamento a conferir" mostra só esses pedidos', async () => {
+  const p = montarPainel();
+  p.pendente('/api/orders').resolve(PEDIDOS().concat([EM_CONFERENCIA]));
+  await tick();
+  assert.ok(ler('pages/admin/pedidos/index.html').includes('<option value="' + status.FILTRO_CONFERENCIA + '">Pagamento a conferir</option>'));
+  p.el('filterStatus').value = status.FILTRO_CONFERENCIA;
+  p.el('filterStatus').handlers.change[0]();
+  assert.ok(p.tabela().includes('<strong>#1039</strong>'));
+  for (const id of [1040, 1041, 1042, 1043]) assert.ok(!p.tabela().includes('<strong>#' + id + '</strong>'), String(id));
+  // o filtro "Pendente" continua achando o pedido (o status dele não mudou)
+  p.el('filterStatus').value = 'pending';
+  p.el('filterStatus').handlers.change[0]();
+  assert.ok(p.tabela().includes('<strong>#1039</strong>'));
+});
