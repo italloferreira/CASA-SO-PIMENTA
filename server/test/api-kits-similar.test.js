@@ -90,19 +90,42 @@ test('cada sugestão traz só os campos do card', async () => {
   const { body } = await get('/api/kits/' + baseDisponivel().id + '/similar');
   assert.deepEqual(Object.keys(body), ['kits']);
   for (const k of body.kits) {
-    assert.deepEqual(Object.keys(k).sort(), ['id', 'image_url', 'name', 'price', 'stock']);
+    assert.deepEqual(Object.keys(k).sort(), ['id', 'image_url', 'name', 'price', 'slug', 'stock']);
   }
 });
 
-test('id inválido responde 400; kit inexistente responde 404', async () => {
-  for (const id of ['abc', '1.5', '-1', '1e3', '9999999999', '%20']) {
+test('id inválido responde 400; kit inexistente (id ou slug) responde 404', async () => {
+  for (const id of ['1.5', '9999999999', '%20', 'a%2Fb', 'a b']) {
     const r = await get('/api/kits/' + id + '/similar');
     assert.equal(r.status, 400, 'id "' + id + '" deveria ser 400 (veio ' + r.status + ')');
     assert.ok(r.body.message);
   }
-  const inexistente = await get('/api/kits/999999999/similar');
-  assert.equal(inexistente.status, 404);
-  assert.match(inexistente.body.message, /não encontrado/);
+  for (const id of ['999999999', 'kit-que-nao-existe', '-1', '1e3']) {
+    const r = await get('/api/kits/' + id + '/similar');
+    assert.equal(r.status, 404, '"' + id + '" deveria ser 404 (veio ' + r.status + ')');
+    assert.match(r.body.message, /não encontrado/);
+  }
+});
+
+test('kits semelhantes pelo slug: mesma resposta que pelo id', async () => {
+  const base = baseDisponivel();
+  const porId = await get('/api/kits/' + base.id + '/similar');
+  const porSlug = await get('/api/kits/' + encodeURIComponent(base.slug) + '/similar');
+  assert.equal(porSlug.status, 200);
+  assert.deepEqual(porSlug.body, porId.body);
+  assert.ok(porSlug.body.kits.every((k) => k.slug && k.id !== base.id));
+});
+
+test('GET /api/kits/:slug devolve o mesmo kit que pelo id (endereço /kit/<slug>)', async () => {
+  const base = kits[0];
+  const porId = await get('/api/kits/' + base.id);
+  const porSlug = await get('/api/kits/' + encodeURIComponent(base.slug));
+  assert.equal(porSlug.status, 200);
+  assert.deepEqual(porSlug.body, porId.body);
+  assert.ok(Array.isArray(porSlug.body.items));
+  assert.equal((await get('/api/kits/kit-que-nao-existe')).status, 404);
+  assert.equal((await get('/api/kits/9999999999')).status, 400);
+  assert.equal((await get('/api/kits/a.b')).status, 400);
 });
 
 test('regressão: as rotas de kit existentes continuam iguais', async () => {
