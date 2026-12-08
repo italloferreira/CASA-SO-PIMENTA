@@ -61,10 +61,10 @@
   function cartaoHtml(produto) {
     var venda = produto.compare_price || produto.price;
     var valorFormatado = Number(venda).toFixed(2).replace('.', ',');
-    var imgSrc = imgUrl(produto.image_url);
+    var imgCarrinho = esc(imgUrl(produto.image_url, 'carrinho'));
     var nome = esc(produto.name);
     var categoria = produto.category_slug || '';
-    var detalhe = '/site/pages/produtos/detalhe/index.html?id=' + produto.id;
+    var detalhe = esc(linkProduto(produto));
     var precoHtml = produto.compare_price
       ? '<span style="text-decoration:line-through;color:#999;font-size:12px;">R$ ' + Number(produto.price).toFixed(2).replace('.', ',') + '</span><br><strong style="color:#c53b22;">R$ ' + valorFormatado + '</strong>'
       : 'R$ ' + valorFormatado;
@@ -72,14 +72,14 @@
     var disponivel = estaDisponivel(produto);
     var ehGranel = window.CATEGORIAS_GRANEL_100G && window.CATEGORIAS_GRANEL_100G.indexOf(categoria) !== -1;
 
-    return '<div class="cartao' + (disponivel ? '' : ' indisponivel') + '"' + (disponivel ? ' data-href="' + detalhe + (categoria ? '&categoria=' + encodeURIComponent(categoria) : '') + '"' : '') + '>' +
+    return '<div class="cartao' + (disponivel ? '' : ' indisponivel') + '"' + (disponivel ? ' data-href="' + detalhe + '"' : '') + '>' +
       (disponivel ? '' : '<div class="overlay-indisponivel"><span>Indisponível</span></div>') +
-      '<img src="' + imgSrc + '" alt="' + nome + '" loading="lazy" decoding="async">' +
+      '<img' + imgAtributos(produto.image_url, 'card') + ' alt="' + nome + '" loading="lazy" decoding="async">' +
       '<h3>' + (disponivel ? '<a class="cartao-link" href="' + detalhe + '">' + nome + '</a>' : nome) + '</h3>' +
       (ehGranel ? '<p class="unidade-de-medida">100g</p>' : '') +
       '<p>' + precoHtml + '</p>' +
       '<div>' +
-        '<button class="add-carrinho-botao"' + (disponivel ? ' data-product-id="' + produto.id + '" data-product-name="' + nome + '" data-product-price="' + venda + '" data-product-img="' + imgSrc + '" data-product-type="produto" data-product-categoria="' + esc(categoria) + '"' : ' disabled') + '>' +
+        '<button class="add-carrinho-botao"' + (disponivel ? ' data-product-id="' + produto.id + '" data-product-name="' + nome + '" data-product-price="' + venda + '" data-product-img="' + imgCarrinho + '" data-product-type="produto" data-product-categoria="' + esc(categoria) + '"' : ' disabled') + '>' +
           '<img src="/site/imgs/icones/carrinho.png" alt="Adicionar ao carrinho">' +
         '</button>' +
       '</div>' +

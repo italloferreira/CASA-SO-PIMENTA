@@ -17,7 +17,8 @@ function produtoDisponivel(prod) {
 var SELO_PACOTES_KIT = '<p class="unidade-de-medida">Pacotes de 100g</p>';
 
 function renderProductCard(prod) {
-  var imgSrc = imgUrl(prod.image_url);
+  var imgCarrinho = imgUrl(prod.image_url, 'carrinho');
+  var link = linkProduto(prod);
   var venda = precoVenda(prod);
   var precoHtml = prod.compare_price
     ? '<p style="text-decoration:line-through;color:#999;font-size:14px;">R$ ' + formatPrice(prod.price) + '</p><h3 style="color:#c53b22;">R$ ' + formatPrice(venda) + '</h3>'
@@ -25,13 +26,13 @@ function renderProductCard(prod) {
 
   var disponivel = produtoDisponivel(prod);
 
-  return '<div class="cartao' + (disponivel ? '' : ' indisponivel') + '"' + (disponivel ? ' data-href="/site/pages/produtos/detalhe/index.html?id=' + prod.id + '"' : '') + '>' +
+  return '<div class="cartao' + (disponivel ? '' : ' indisponivel') + '"' + (disponivel ? ' data-href="' + escH(link) + '"' : '') + '>' +
     (disponivel ? '' : '<div class="overlay-indisponivel"><span>Indisponível</span></div>') +
-    '<img class="cartao-img" src="' + imgSrc + '" alt="' + escH(prod.name) + '" loading="lazy" decoding="async">' +
-    '<h1 class="cartao-h1">' + (disponivel ? '<a class="cartao-link" href="/site/pages/produtos/detalhe/index.html?id=' + prod.id + '">' + escH(prod.name) + '</a>' : escH(prod.name)) + '</h1>' +
+    '<img class="cartao-img"' + imgAtributos(prod.image_url, 'card') + ' alt="' + escH(prod.name) + '" loading="lazy" decoding="async">' +
+    '<h1 class="cartao-h1">' + (disponivel ? '<a class="cartao-link" href="' + escH(link) + '">' + escH(prod.name) + '</a>' : escH(prod.name)) + '</h1>' +
     '<div class="cartao-valor">' + precoHtml + '</div>' +
     '<div class="conteiner-botões-kit">' +
-      '<button class="add-carrinho-botao"' + (disponivel ? ' data-product-id="' + prod.id + '" data-product-name="' + escH(prod.name) + '" data-product-price="' + venda + '" data-product-img="' + imgSrc + '" data-product-type="produto"' : ' disabled') + '><img src="/site/imgs/icones/carrinho.png" alt="Adicionar ao carrinho"></button>' +
+      '<button class="add-carrinho-botao"' + (disponivel ? ' data-product-id="' + prod.id + '" data-product-name="' + escH(prod.name) + '" data-product-price="' + venda + '" data-product-img="' + escH(imgCarrinho) + '" data-product-type="produto"' : ' disabled') + '><img src="/site/imgs/icones/carrinho.png" alt="Adicionar ao carrinho"></button>' +
     '</div>' +
     '</div>';
 }
@@ -109,7 +110,7 @@ document.addEventListener('DOMContentLoaded', function () {
 
       // atribuição (e não +=) para substituir o skeleton do HTML
       slidesContainer.innerHTML = banners.map(function (banner, index) {
-        return '<div class="slide"><img src="' + imgUrl(banner.image_url) + '" alt="' + escH(banner.title || 'Slide ' + (index + 1)) + '" decoding="async"></div>';
+        return '<div class="slide"><img' + imgAtributos(banner.image_url, 'banner') + ' alt="' + escH(banner.title || 'Slide ' + (index + 1)) + '" decoding="async"></div>';
       }).join('');
 
       totalSlides = banners.length;
@@ -224,11 +225,11 @@ document.addEventListener('DOMContentLoaded', function () {
     var html = '';
     kits.forEach(function (kit) {
       const valorFormatado = Number(kit.price).toFixed(2).replace('.', ',');
-      const imgSrc = imgUrl(kit.image_url);
+      const imgCarrinho = imgUrl(kit.image_url, 'carrinho');
       // kit esgotado segue o card de produto indisponível: sem link e sem botão de carrinho ativo
       // (a API recusa o pedido de kit fora de estoque)
       var disponivel = produtoDisponivel(kit);
-      var link = '/site/pages/kits/detalhe/index.html?id=' + kit.id;
+      var link = escH(linkKit(kit));
 
       var produtosHtml = '';
       if (kit.items && kit.items.length > 0) {
@@ -239,12 +240,12 @@ document.addEventListener('DOMContentLoaded', function () {
 
       html += '<div class="cartao' + (disponivel ? '' : ' indisponivel') + '"' + (disponivel ? ' data-href="' + link + '"' : '') + '>' +
         (disponivel ? '' : '<div class="overlay-indisponivel"><span>Indisponível</span></div>') +
-        '<img class="cartao-img" src="' + imgSrc + '" alt="' + escH(kit.name) + '" loading="lazy" decoding="async">' +
+        '<img class="cartao-img"' + imgAtributos(kit.image_url, 'card') + ' alt="' + escH(kit.name) + '" loading="lazy" decoding="async">' +
         '<h1 class="cartao-h1">' + (disponivel ? '<a class="cartao-link" href="' + link + '">' + escH(kit.name) + '</a>' : escH(kit.name)) + '</h1>' +
         '<div class="cartao-valor"><p>R$</p><h3>' + valorFormatado + '</h3>' + SELO_PACOTES_KIT + '</div>' +
         produtosHtml +
         '<div class = "conteiner-botões-kit">' +
-          '<button class="add-carrinho-botao"' + (disponivel ? ' data-product-id="' + kit.id + '" data-product-name="' + escH(kit.name) + '" data-product-price="' + kit.price + '" data-product-img="' + imgSrc + '" data-product-type="kit"' : ' disabled') + '><img src="/site/imgs/icones/carrinho.png" alt="Adicionar ao carrinho"></button>' +
+          '<button class="add-carrinho-botao"' + (disponivel ? ' data-product-id="' + kit.id + '" data-product-name="' + escH(kit.name) + '" data-product-price="' + kit.price + '" data-product-img="' + escH(imgCarrinho) + '" data-product-type="kit"' : ' disabled') + '><img src="/site/imgs/icones/carrinho.png" alt="Adicionar ao carrinho"></button>' +
         '</div>' +
         '</div>';
     });

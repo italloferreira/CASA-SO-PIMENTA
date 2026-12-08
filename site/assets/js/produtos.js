@@ -78,18 +78,18 @@ document.addEventListener('DOMContentLoaded', function () {
   // mesmo card dos produtos, levando ao detalhe do kit e com o carrinho em modo "kit"
   function cartaoKitHtml(kit) {
     var disponivel = estaDisponivel(kit);
-    var link = '/site/pages/kits/detalhe/index.html?id=' + encodeURIComponent(kit.id);
+    var link = escaparTexto(linkKit(kit));
     var nome = escaparTexto(kit.name);
-    var imgSrc = escaparTexto(imgUrl(kit.image_url));
+    var imgCarrinho = escaparTexto(imgUrl(kit.image_url, 'carrinho'));
 
     return '<div class="cartao' + (disponivel ? '' : ' indisponivel') + '"' + (disponivel ? ' data-href="' + link + '"' : '') + '>' +
       (disponivel ? '' : '<div class="overlay-indisponivel"><span>Indisponível</span></div>') +
-      '<img src="' + imgSrc + '" alt="' + nome + '" loading="lazy" decoding="async">' +
+      '<img' + imgAtributos(kit.image_url, 'card') + ' alt="' + nome + '" loading="lazy" decoding="async">' +
       '<h3>' + (disponivel ? '<a class="cartao-link" href="' + link + '">' + nome + '</a>' : nome) + '</h3>' +
       SELO_PACOTES_KIT +
       '<p>R$ ' + Number(kit.price).toFixed(2).replace('.', ',') + '</p>' +
       '<div>' +
-        '<button class="add-carrinho-botao"' + (disponivel ? ' data-product-id="' + escaparTexto(kit.id) + '" data-product-name="' + nome + '" data-product-price="' + escaparTexto(kit.price) + '" data-product-img="' + imgSrc + '" data-product-type="kit"' : ' disabled') + '>' +
+        '<button class="add-carrinho-botao"' + (disponivel ? ' data-product-id="' + escaparTexto(kit.id) + '" data-product-name="' + nome + '" data-product-price="' + escaparTexto(kit.price) + '" data-product-img="' + imgCarrinho + '" data-product-type="kit"' : ' disabled') + '>' +
           '<img src="/site/imgs/icones/carrinho.png" alt="Adicionar ao carrinho">' +
         '</button>' +
       '</div>' +
@@ -99,7 +99,8 @@ document.addEventListener('DOMContentLoaded', function () {
   function cartaoHtml(produto) {
     var venda = produto.compare_price || produto.price;
     var valorFormatado = Number(venda).toFixed(2).replace('.', ',');
-    const imgSrc = imgUrl(produto.image_url);
+    const imgCarrinho = escaparTexto(imgUrl(produto.image_url, 'carrinho'));
+    const link = escaparTexto(linkProduto(produto));
     const precoHtml = produto.compare_price
       ? '<span style="text-decoration:line-through;color:#999;font-size:12px;">R$ ' + Number(produto.price).toFixed(2).replace('.', ',') + '</span><br><strong style="color:#c53b22;">R$ ' + valorFormatado + '</strong>'
       : 'R$ ' + valorFormatado;
@@ -108,14 +109,14 @@ document.addEventListener('DOMContentLoaded', function () {
 
     var ehGranel = window.CATEGORIAS_GRANEL_100G && window.CATEGORIAS_GRANEL_100G.indexOf(produto.category_slug) !== -1;
 
-    return '<div class="cartao' + (disponivel ? '' : ' indisponivel') + '"' + (disponivel ? ' data-href="/site/pages/produtos/detalhe/index.html?id=' + produto.id + '&categoria=' + categoria + '"' : '') + '>' +
+    return '<div class="cartao' + (disponivel ? '' : ' indisponivel') + '"' + (disponivel ? ' data-href="' + link + '"' : '') + '>' +
       (disponivel ? '' : '<div class="overlay-indisponivel"><span>Indisponível</span></div>') +
-      '<img src="' + imgSrc + '" alt="' + (window.escapeHtml ? window.escapeHtml(produto.name) : produto.name) + '" loading="lazy" decoding="async">' +
-      '<h3>' + (disponivel ? '<a class="cartao-link" href="/site/pages/produtos/detalhe/index.html?id=' + produto.id + '">' + (window.escapeHtml ? window.escapeHtml(produto.name) : produto.name) + '</a>' : (window.escapeHtml ? window.escapeHtml(produto.name) : produto.name)) + '</h3>' +
+      '<img' + imgAtributos(produto.image_url, 'card') + ' alt="' + (window.escapeHtml ? window.escapeHtml(produto.name) : produto.name) + '" loading="lazy" decoding="async">' +
+      '<h3>' + (disponivel ? '<a class="cartao-link" href="' + link + '">' + (window.escapeHtml ? window.escapeHtml(produto.name) : produto.name) + '</a>' : (window.escapeHtml ? window.escapeHtml(produto.name) : produto.name)) + '</h3>' +
       (ehGranel ? '<p class="unidade-de-medida">100g</p>' : '') +
       '<p>' + precoHtml + '</p>' +
       '<div>' +
-        '<button class="add-carrinho-botao"' + (disponivel ? ' data-product-id="' + produto.id + '" data-product-name="' + (window.escapeHtml ? window.escapeHtml(produto.name) : produto.name) + '" data-product-price="' + venda + '" data-product-img="' + imgSrc + '" data-product-type="produto" data-product-categoria="' + categoria + '"' : ' disabled') + '>' +
+        '<button class="add-carrinho-botao"' + (disponivel ? ' data-product-id="' + produto.id + '" data-product-name="' + (window.escapeHtml ? window.escapeHtml(produto.name) : produto.name) + '" data-product-price="' + venda + '" data-product-img="' + imgCarrinho + '" data-product-type="produto" data-product-categoria="' + categoria + '"' : ' disabled') + '>' +
           '<img src="/site/imgs/icones/carrinho.png" alt="Adicionar ao carrinho">' +
         '</button>' +
       '</div>' +

@@ -20,8 +20,8 @@ function precoFormatado(valor) {
 // alt vazio: o nome do produto já está escrito no card
 function cartaoSemelhante(p) {
   var venda = p.compare_price || p.price;
-  return '<a class="semelhante-card" href="/site/pages/produtos/detalhe/index.html?id=' + encodeURIComponent(p.id) + '">' +
-    '<img src="' + escHtml(imgUrl(p.image_url)) + '" alt="" loading="lazy" decoding="async">' +
+  return '<a class="semelhante-card" href="' + escHtml(linkProduto(p)) + '">' +
+    '<img' + imgAtributos(p.image_url, 'semelhante') + ' alt="" loading="lazy" decoding="async">' +
     '<span class="semelhante-nome">' + escHtml(p.name) + '</span>' +
     '<span class="semelhante-preco">' + (p.compare_price ? '<s>' + precoFormatado(p.price) + '</s>' : '') + precoFormatado(venda) + '</span>' +
     badgeMedida(p.category_slug) +
@@ -40,11 +40,13 @@ function skeletonSemelhantes(qtd) {
   return html;
 }
 
+/* chave: id ou slug do produto. Devolve uma promessa: true se a API respondeu (com ou sem semelhantes),
+   false se falhou (a API antiga, por exemplo, só aceita o id). */
 function carregarSemelhantes(produtoId) {
   var secao = document.getElementById('produtos-semelhantes');
   var lista = document.getElementById('semelhantesLista');
   var verTodos = document.getElementById('semelhantesVerTodos');
-  if (!secao || !lista) return;
+  if (!secao || !lista) return Promise.resolve(true);
 
   function esconder() {
     secao.hidden = true;
@@ -53,7 +55,7 @@ function carregarSemelhantes(produtoId) {
 
   function renderizar(dados) {
     var produtos = (dados && Array.isArray(dados.products) ? dados.products : [])
-      .filter(function (p) { return String(p.id) !== String(produtoId); });
+      .filter(function (p) { return String(p.id) !== String(produtoId) && String(p.slug) !== String(produtoId); });
 
     if (produtos.length === 0) {
       esconder();
@@ -83,14 +85,14 @@ function carregarSemelhantes(produtoId) {
     var tempoSalvo = localStorage.getItem(chaveTempo);
     if (cacheSalvo && tempoSalvo && (Date.now() - Number(tempoSalvo) < SEMELHANTES_VALIDADE)) {
       renderizar(JSON.parse(cacheSalvo));
-      return;
+      return Promise.resolve(true);
     }
   } catch (e) { /* segue para o fetch */ }
 
   lista.innerHTML = skeletonSemelhantes(4);
   secao.hidden = false;
 
-  fetch((window.API_BASE_URL || 'http://localhost:3333') + '/api/products/' + encodeURIComponent(produtoId) + '/similar?limit=8')
+  return fetch((window.API_BASE_URL || 'http://localhost:3333') + '/api/products/' + encodeURIComponent(produtoId) + '/similar?limit=8')
     .then(function (r) {
       // erro ou API sem o endpoint (deploy antigo): a seção apenas não aparece
       if (!r.ok) throw new Error('HTTP ' + r.status);
@@ -102,34 +104,102 @@ function carregarSemelhantes(produtoId) {
         localStorage.setItem(chaveCache, JSON.stringify(dados));
         localStorage.setItem(chaveTempo, String(Date.now()));
       } catch (e) { /* sem espaço no localStorage: fica sem cache */ }
+      return true;
     })
-    .catch(esconder);
+    .catch(function () {
+      esconder();
+      return false;
+    });
+}
+
+/* ── Qual produto abrir ──
+   /produto/<slug> (endereço amigável, rewrite do vercel.json) ou o endereço antigo ?id=<id>, que continua valendo. */
+function chaveDoProduto() {
+  var caminho = /^\/produto\/([^\/]+)\/?$/.exec(String((window.location && window.location.pathname) || ''));
+  if (caminho) {
+    try { return decodeURIComponent(caminho[1]); } catch (e) { return caminho[1]; }
+  }
+  return new URLSearchParams(window.location.search).get('id');
+}
+
+// dado do cache ou da API só é usado se tiver cara de produto (uma resposta de erro não pode virar página)
+function produtoValido(produto) {
+  return !!produto && typeof produto === 'object' && produto.id != null && !!produto.name;
+}
+
+/* Busca o produto pelo id ou pelo slug. 404 = não existe.
+   Compatibilidade com a API anterior aos endereços amigáveis (o site pode ir ao ar antes da API): ela só
+   busca por id e responde erro para o slug; nesse caso o slug é procurado na lista de produtos.
+   Depois que a API nova estiver no ar, esse caminho deixa de ser usado. */
+function buscarProduto(chave) {
+  var API = window.API_BASE_URL || 'http://localhost:3333';
+  return fetch(API + '/api/products/' + encodeURIComponent(chave))
+    .then(function (r) {
+      if (r.status === 404) throw new Error('produto-inexistente');
+      if (!r.ok) throw new Error('HTTP ' + r.status);
+      return r.json().then(function (produto) {
+        if (!produtoValido(produto)) throw new Error('resposta inválida');
+        return produto;
+      });
+    })
+    .catch(function (erro) {
+      if (/^\d+$/.test(String(chave)) || (erro && erro.message === 'produto-inexistente')) throw erro;
+      return fetch(API + '/api/products?limit=1000')
+        .then(function (r) {
+          if (!r.ok) throw erro;
+          return r.json();
+        })
+        .then(function (dados) {
+          var lista = dados && Array.isArray(dados.products) ? dados.products : [];
+          for (var i = 0; i < lista.length; i++) {
+            if (lista[i] && lista[i].slug === chave && produtoValido(lista[i])) return lista[i];
+          }
+          throw new Error('produto-inexistente');
+        });
+    });
+}
+
+// produto que não existe: a página avisa e pede ao Google para não guardar o endereço
+function produtoNaoEncontrado(container) {
+  container.innerHTML = '<p class="erro-produto">Produto não encontrado.</p>';
+  var robots = document.head && document.head.querySelector ? document.head.querySelector('meta[name="robots"]') : null;
+  if (!robots && document.createElement && document.head) {
+    robots = document.createElement('meta');
+    robots.setAttribute('name', 'robots');
+    document.head.appendChild(robots);
+  }
+  if (robots) robots.setAttribute('content', 'noindex');
 }
 
 document.addEventListener('DOMContentLoaded', function () {
   const params = new URLSearchParams(window.location.search);
-  const produtoId = params.get('id');
+  const produtoId = chaveDoProduto(); // id ou slug
   const categoria = params.get('categoria');
 
   const container = document.getElementById('produto-detalhe');
 
   if (!produtoId) {
-    container.innerHTML = '<p class="erro-produto">Produto não encontrado.</p>';
+    produtoNaoEncontrado(container);
     return;
   }
 
-  carregarSemelhantes(produtoId);
+  // em paralelo ao produto; se a API não aceitar o slug (API antiga), tenta de novo pelo id
+  var semelhantes = carregarSemelhantes(produtoId);
 
   function renderizarProduto(produto) {
     var venda = produto.compare_price || produto.price;
     const valorFormatado = Number(venda).toFixed(2).replace('.', ',');
-    const imgSrc = imgUrl(produto.image_url);
     const imagens = (produto.images && produto.images.length) ? produto.images : [produto.image_url];
+
+    if (String(produto.id) !== String(produtoId)) {
+      semelhantes.then(function (respondeu) { if (!respondeu) carregarSemelhantes(produto.id); });
+    }
 
     if (window.aplicarSeoItem) {
       window.aplicarSeoItem({
         tipo: 'produto',
         id: produto.id,
+        slug: produto.slug,
         nome: produto.name,
         descricao: produto.description,
         preco: venda,
@@ -149,13 +219,13 @@ document.addEventListener('DOMContentLoaded', function () {
       <div class="produto-detalhe-card">
         <div class="produto-galeria">
           <div class="produto-detalhe-img">
-            <img id="produtoImagemPrincipal" src="${imgSrc}" alt="${escHtml(produto.name)}" decoding="async">
+            <img id="produtoImagemPrincipal"${imgAtributos(produto.image_url, 'detalhe')} alt="${escHtml(produto.name)}" decoding="async" fetchpriority="high">
           </div>
 
           ${imagens.length > 1 ? `
           <div class="produto-galeria-miniaturas">
             ${imagens.map(function (url, i) {
-              return '<button type="button" class="produto-miniatura' + (i === 0 ? ' ativa' : '') + '" data-img="' + i + '"><img src="' + imgUrl(url) + '" alt="' + escHtml(produto.name) + '" loading="lazy" decoding="async"></button>';
+              return '<button type="button" class="produto-miniatura' + (i === 0 ? ' ativa' : '') + '" data-img="' + i + '"><img' + imgAtributos(url, 'miniatura') + ' alt="' + escHtml(produto.name) + '" loading="lazy" decoding="async"></button>';
             }).join('')}
           </div>
           ` : ''}
@@ -216,7 +286,16 @@ document.addEventListener('DOMContentLoaded', function () {
         btn.addEventListener('click', function () {
           var principal = document.getElementById('produtoImagemPrincipal');
           if (!principal) return;
-          principal.src = imgUrl(imagens[index]);
+          // o srcset vale mais que o src: os dois trocam juntos
+          var srcset = imgSrcset(imagens[index], 'detalhe');
+          if (srcset) {
+            principal.setAttribute('srcset', srcset);
+            principal.setAttribute('sizes', TAMANHOS_FOTO.detalhe.sizes);
+          } else {
+            principal.removeAttribute('srcset');
+            principal.removeAttribute('sizes');
+          }
+          principal.src = imgUrl(imagens[index], 'detalhe');
           var ativas = container.querySelectorAll('.produto-miniatura.ativa');
           for (var k = 0; k < ativas.length; k++) ativas[k].classList.remove('ativa');
           btn.classList.add('ativa');
@@ -228,7 +307,7 @@ document.addEventListener('DOMContentLoaded', function () {
       id: produto.id,
       nome: produto.name,
       valor: produto.compare_price || produto.price,
-      img: imgSrc,
+      img: imgUrl(produto.image_url, 'carrinho'),
       estoque: !!produto.stock
     };
   }
@@ -238,24 +317,31 @@ document.addEventListener('DOMContentLoaded', function () {
   const tempoAgora = Date.now();
   const tempoValidade = 5 * 60 * 1000;
 
-  const cacheSalvo = localStorage.getItem(chaveCache);
-  const tempoSalvo = localStorage.getItem(chaveTempo);
-
-  if (cacheSalvo && tempoSalvo && (tempoAgora - Number(tempoSalvo) < tempoValidade)) {
-    renderizarProduto(JSON.parse(cacheSalvo));
-    return;
-  }
+  // cache corrompido ou com uma resposta de erro guardada por versões antigas: ignora e busca de novo
+  try {
+    const cacheSalvo = localStorage.getItem(chaveCache);
+    const tempoSalvo = localStorage.getItem(chaveTempo);
+    if (cacheSalvo && tempoSalvo && (tempoAgora - Number(tempoSalvo) < tempoValidade)) {
+      const produtoCache = JSON.parse(cacheSalvo);
+      if (produtoValido(produtoCache)) {
+        renderizarProduto(produtoCache);
+        return;
+      }
+    }
+  } catch (e) { /* segue para o fetch */ }
 
   // até a resposta chegar, o container mostra o skeleton que já vem no HTML
-  fetch((window.API_BASE_URL || 'http://localhost:3333') + '/api/products/' + produtoId)
-    .then(function (r) { return r.json(); })
+  buscarProduto(produtoId)
     .then(function (produto) {
-      localStorage.setItem(chaveCache, JSON.stringify(produto));
-      localStorage.setItem(chaveTempo, String(tempoAgora));
+      try {
+        localStorage.setItem(chaveCache, JSON.stringify(produto));
+        localStorage.setItem(chaveTempo, String(tempoAgora));
+      } catch (e) { /* sem espaço no localStorage: fica sem cache */ }
       renderizarProduto(produto);
     })
-    .catch(function () {
-      container.innerHTML = '<p class="erro-produto">Não foi possível carregar o produto.</p>';
+    .catch(function (erro) {
+      if (erro && erro.message === 'produto-inexistente') produtoNaoEncontrado(container);
+      else container.innerHTML = '<p class="erro-produto">Não foi possível carregar o produto.</p>';
     });
 });
 

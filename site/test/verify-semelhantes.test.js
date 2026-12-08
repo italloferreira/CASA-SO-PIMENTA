@@ -4,6 +4,7 @@ import { readFileSync, readdirSync } from 'fs';
 import path from 'path';
 import vm from 'vm';
 import { fileURLToPath } from 'url';
+import { instalarLinksEFotos } from './helpers/config-links.js';
 
 /* "Produtos semelhantes" na página do produto: estrutura (HTML/CSS/mapa) e comportamento com fetch simulado.
    Nenhum teste aqui depende da API rodando. */
@@ -182,6 +183,7 @@ function montarPagina({ id = '7', cache = {}, storage = null } = {}) {
   };
   ctx.window = ctx;
   vm.createContext(ctx);
+  instalarLinksEFotos(ctx);
   vm.runInContext(DETALHE_JS, ctx);
   onDomReady();
   return {
