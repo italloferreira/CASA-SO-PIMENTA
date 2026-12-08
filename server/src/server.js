@@ -32,8 +32,12 @@ import { seedDatabase } from './database/seed.js';
 import { pool } from './database/connection.js';
 import { copiarCatalogoSeVazio } from './database/copiarCatalogo.js';
 import { criarVerificadorDeOrigem } from './utils/origensPermitidas.js';
+import { iniciarMonitoramento, capturarErroDoExpress, capturarErro, esvaziarMonitoramento } from './services/monitoramento.js';
 
 dotenv.config();
+
+// monitoramento de erros (Sentry): só com SENTRY_DSN preenchida; vazia = desligado
+await iniciarMonitoramento();
 
 const app = express();
 
@@ -135,6 +139,8 @@ app.get('/', (req, res) => {
 
 app.use((err, req, res, next) => {
   console.error('Erro:', err.message);
+  // 5xx vão para o Sentry (se ligado), sem corpo, cabeçalhos nem dados pessoais
+  capturarErroDoExpress(err, req);
   if (process.env.NODE_ENV === 'production') {
     res.status(err.status || 500).json({
       message: 'Erro interno do servidor.'
@@ -182,6 +188,8 @@ async function start() {
     });
   } catch (err) {
     console.error('Erro ao inicializar o banco de dados:', err);
+    capturarErro(err, { fase: 'inicializacao' });
+    await esvaziarMonitoramento();
     process.exit(1);
   }
 }
