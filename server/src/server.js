@@ -25,6 +25,7 @@ import cspReportRoutes from './routes/cspReportRoutes.js';
 import { getMpPublicKey } from './controllers/paymentController.js';
 import { getSitemap, getMerchantFeed } from './controllers/seoController.js';
 import { getCatalogo } from './controllers/catalogoController.js';
+import { getHealth } from './controllers/healthController.js';
 
 import { createTables } from './database/schema.js';
 import { seedDatabase } from './database/seed.js';
@@ -33,8 +34,12 @@ import { copiarCatalogoSeVazio } from './database/copiarCatalogo.js';
 import { criarVerificadorDeOrigem } from './utils/origensPermitidas.js';
 import { configCookieSessao, resumoCookieSessao } from './utils/cookieSessao.js';
 import { iniciarRotinaPixVencido } from './services/pixVencido.js';
+import { iniciarMonitoramento, capturarErroDoExpress, capturarErro, esvaziarMonitoramento } from './services/monitoramento.js';
 
 dotenv.config();
+
+// monitoramento de erros (Sentry): só com SENTRY_DSN preenchida; vazia = desligado
+await iniciarMonitoramento();
 
 const app = express();
 
@@ -50,6 +55,9 @@ const isOriginAllowed = criarVerificadorDeOrigem({
 });
 
 app.use(helmet());
+
+// monitor de queda: antes de CORS, log de acesso e limites de requisição (nunca é bloqueado nem enche o log)
+app.get('/api/health', getHealth);
 
 // relatórios da Content-Security-Policy do site (vercel.json). Fica antes do CORS e do morgan:
 // o navegador manda de qualquer página (inclusive dos previews) e a rota já resume cada relatório no log
@@ -133,6 +141,8 @@ app.get('/', (req, res) => {
 
 app.use((err, req, res, next) => {
   console.error('Erro:', err.message);
+  // 5xx vão para o Sentry (se ligado), sem corpo, cabeçalhos nem dados pessoais
+  capturarErroDoExpress(err, req);
   if (process.env.NODE_ENV === 'production') {
     res.status(err.status || 500).json({
       message: 'Erro interno do servidor.'
@@ -187,6 +197,8 @@ async function start() {
     });
   } catch (err) {
     console.error('Erro ao inicializar o banco de dados:', err);
+    capturarErro(err, { fase: 'inicializacao' });
+    await esvaziarMonitoramento();
     process.exit(1);
   }
 }

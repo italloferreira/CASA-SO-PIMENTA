@@ -5,22 +5,23 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import http from 'node:http';
+import net from 'node:net';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, '..');
 
-function request(pathname) {
-  return new Promise((resolve, reject) => {
-    http.get('http://localhost:3333' + pathname, (res) => {
-      let data = '';
-      res.on('data', (c) => (data += c));
-      res.on('end', () => resolve({ status: res.statusCode, data }));
-    }).on('error', reject);
-  });
+// porta livre escolhida pelo sistema (uma porta fixa falhava quando outra API de teste já a usava)
+async function portaLivre() {
+  const s = net.createServer();
+  await new Promise((r) => s.listen(0, r));
+  const porta = s.address().port;
+  await new Promise((r) => s.close(r));
+  return porta;
 }
 
 test('FASE 5: com RUN_MIGRATIONS=false, servidor inicia sem rodar DDL', async () => {
-  const env = { ...process.env, RUN_MIGRATIONS: 'false', PORT: 3334, NODE_ENV: 'development' };
+  const porta = await portaLivre();
+  const env = { ...process.env, RUN_MIGRATIONS: 'false', PORT: String(porta), NODE_ENV: 'development' };
   const proc = spawn('node', ['src/server.js'], { cwd: ROOT, env, stdio: ['ignore', 'pipe', 'pipe'] });
 
   let out = '';
@@ -46,8 +47,8 @@ test('FASE 5: com RUN_MIGRATIONS=false, servidor inicia sem rodar DDL', async ()
   assert.ok(!out.includes('[migrate]') || false, 'nao deve rodar migrate.mjs');
   assert.ok(!out.includes('createTables'), 'nao deve executar createTables no start');
 
-  // Servidor deve estar respondendo na porta 3334
-  const alive = await requestAlive(3334);
+  // Servidor deve estar respondendo na porta configurada
+  const alive = await requestAlive(porta);
   assert.equal(alive, 200, 'deve responder na porta configurada');
 
   proc.kill('SIGINT');

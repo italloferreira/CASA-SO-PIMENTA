@@ -1,0 +1,175 @@
+# Testes automáticos: roda a suíte inteira (site + API) a cada push (qualquer branch) e pull request.
+# Tudo acontece dentro da máquina do GitHub: Postgres 16 num container, a API local e um catálogo
+# de teste. Nenhum segredo é usado e nada chama serviços de produção (Mercado Pago, e-mail,
+# Cloudinary, Melhor Envio, Google, Sentry): as credenciais são falsas e os endereços desses
+# serviços são bloqueados na máquina antes de subir a API.
+# Para reproduzir no seu computador, veja "Testes" no README.
+
+name: Testes
+
+on:
+  push:
+    branches: ['**']
+  pull_request:
+
+permissions:
+  contents: read
+
+# um push novo na mesma branch cancela a rodada anterior (na main, todas terminam)
+concurrency:
+  group: testes-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+jobs:
+  testes:
+    name: Suíte completa (site + API com Postgres 16)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: bash # bash --noprofile --norc -eo pipefail: qualquer comando que falhe para o passo
+
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+
+    env:
+      # banco descartável do container acima (nunca o Supabase)
+      PGHOST: localhost
+      PGPORT: '5432'
+      PGUSER: postgres
+      PGPASSWORD: postgres
+      PGDATABASE: casa_ci
+      SUPABASE_DB_URL: postgresql://postgres:postgres@localhost:5432/casa_ci
+      # API local como nos testes manuais (JWT_SECRET e ADMIN_PASSWORD são gerados a cada rodada)
+      NODE_ENV: development
+      RUN_MIGRATIONS: 'true'
+      PORT: '3333'
+      API_TEST_URL: http://localhost:3333
+      FRONTEND_URL: http://localhost:3333
+      ADMIN_EMAIL: admin@teste.local
+      ORIGIN_CEP: '30190922'
+      # credenciais FALSAS: a API exige as variáveis para subir, mas nada é cobrado
+      MP_ACCESS_TOKEN_TEST: TEST-0000000000000000-000000-ci-falso
+      MP_PUBLIC_KEY_TEST: TEST-00000000-0000-0000-0000-ci-falso
+      # sem chave = desligados (e-mail, fotos, frete, monitoramento de erros, cópia do catálogo)
+      SENTRY_DSN: ''
+      COPIAR_CATALOGO_DE: ''
+
+    steps:
+      - name: Baixar o código
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+
+      - name: Node.js da mesma versão do Render (server/.node-version), com cache do npm
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version-file: server/.node-version
+          cache: npm
+          cache-dependency-path: server/package-lock.json
+
+      - name: Bloquear serviços de produção nesta máquina
+        run: |
+          # qualquer chamada a eles falha na hora (conexão recusada), como num teste sem internet
+          sudo tee -a /etc/hosts > /dev/null <<'HOSTS'
+          127.0.0.1 api.mercadopago.com api.mercadolibre.com
+          127.0.0.1 melhorenvio.com.br www.melhorenvio.com.br sandbox.melhorenvio.com.br
+          127.0.0.1 api.brevo.com api.sendgrid.com smtp.sendgrid.net
+          127.0.0.1 api.cloudinary.com res.cloudinary.com
+          127.0.0.1 oauth2.googleapis.com www.googleapis.com
+          127.0.0.1 sentry.io ingest.sentry.io ingest.us.sentry.io
+          127.0.0.1 casasopimenta.com.br www.casasopimenta.com.br
+          127.0.0.1 casa-so-pimenta-api.onrender.com casa-so-pimenta-api-teste.onrender.com
+          HOSTS
+          getent hosts api.mercadopago.com | grep -q '^127\.0\.0\.1'
+
+      - name: Ligar SSL no Postgres (a API sempre conecta com SSL, como no Supabase)
+        env:
+          PG_CONTAINER: ${{ job.services.postgres.id }}
+        run: |
+          set -euo pipefail
+          dir="$(mktemp -d)"
+          openssl req -new -x509 -days 2 -nodes -subj "/CN=localhost" \
+            -keyout "$dir/server.key" -out "$dir/server.crt" 2> /dev/null
+          docker cp "$dir/server.crt" "$PG_CONTAINER:/var/lib/postgresql/server.crt"
+          docker cp "$dir/server.key" "$PG_CONTAINER:/var/lib/postgresql/server.key"
+          rm -rf "$dir"
+          docker exec "$PG_CONTAINER" sh -c 'chown postgres:postgres /var/lib/postgresql/server.crt /var/lib/postgresql/server.key && chmod 600 /var/lib/postgresql/server.key'
+          docker exec -u postgres "$PG_CONTAINER" psql -v ON_ERROR_STOP=1 \
+            -c "ALTER SYSTEM SET ssl_cert_file = '/var/lib/postgresql/server.crt'" \
+            -c "ALTER SYSTEM SET ssl_key_file = '/var/lib/postgresql/server.key'" \
+            -c "ALTER SYSTEM SET ssl = on" \
+            -c "SELECT pg_reload_conf()"
+          command -v psql > /dev/null || { sudo apt-get update -q && sudo apt-get install -y -q postgresql-client; }
+          for _ in $(seq 1 20); do
+            if [ "$(psql "sslmode=require dbname=postgres" -tAc 'SELECT ssl FROM pg_stat_ssl WHERE pid = pg_backend_pid()' 2> /dev/null)" = "t" ]; then
+              echo "SSL ligado no Postgres."
+              exit 0
+            fi
+            sleep 1
+          done
+          echo "::error::O Postgres não aceitou conexão com SSL."
+          exit 1
+
+      - name: Criar o banco de teste
+        run: createdb casa_ci
+
+      - name: Instalar as dependências da API
+        working-directory: server
+        run: npm ci --no-audit --no-fund
+
+      - name: Gerar chaves só desta rodada
+        run: |
+          jwt="$(openssl rand -hex 32)"
+          senha="$(openssl rand -hex 16)"
+          echo "::add-mask::$jwt"
+          echo "::add-mask::$senha"
+          { echo "JWT_SECRET=$jwt"; echo "ADMIN_PASSWORD=$senha"; } >> "$GITHUB_ENV"
+
+      - name: Subir a API (cria as tabelas, as categorias e o admin)
+        working-directory: server
+        run: |
+          nohup node src/server.js > "$RUNNER_TEMP/api.log" 2>&1 &
+          echo $! > "$RUNNER_TEMP/api.pid"
+          for _ in $(seq 1 60); do
+            if curl -fsS "$API_TEST_URL/api/health" > /dev/null 2>&1; then
+              echo "API no ar."
+              exit 0
+            fi
+            if ! kill -0 "$(cat "$RUNNER_TEMP/api.pid")" 2> /dev/null; then
+              echo "::error::A API parou ao iniciar."
+              cat "$RUNNER_TEMP/api.log"
+              exit 1
+            fi
+            sleep 1
+          done
+          echo "::error::A API não respondeu em 60 s."
+          cat "$RUNNER_TEMP/api.log"
+          exit 1
+
+      - name: Carregar o catálogo de teste
+        run: psql -v ON_ERROR_STOP=1 -c "SET casa.catalogo_teste = 'sim'" -f server/test/fixtures/catalogo-teste.sql
+
+      - name: Rodar todos os testes (site + API)
+        timeout-minutes: 10
+        run: npm test
+
+      - name: Log da API (quando algo falha)
+        if: failure()
+        run: cat "$RUNNER_TEMP/api.log" || true
+
+      - name: Parar a API
+        if: always()
+        run: |
+          if [ -f "$RUNNER_TEMP/api.pid" ]; then kill "$(cat "$RUNNER_TEMP/api.pid")" 2> /dev/null || true; fi

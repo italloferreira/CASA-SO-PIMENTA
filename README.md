@@ -376,26 +376,41 @@ Frontend estático — abra `site/pages/index.html` diretamente ou sirva via Exp
 
 ## 🧪 Testes
 
-Utilizando o **Node.js Test Runner** (`node --test`).
+Utilizando o **Node.js Test Runner** (`node --test`), sem dependências extras. São dois grupos:
 
-### Frontend
-
-```bash
-npm run test:site
-```
-
-### Backend
+- **Site** (`site/test`): só precisam do Node.
+- **API** (`server/test`): precisam de um PostgreSQL com as tabelas, do **catálogo de teste** e da **API rodando** (o endereço dela vai em `API_TEST_URL`).
 
 ```bash
-cd server
-npm test
+npm run test:site                                  # só o site
+API_TEST_URL=http://localhost:3333 npm test        # site + API (com a API no ar)
 ```
 
-### Todos
+### Automático no GitHub (a cada push e pull request)
 
-```bash
-npm test   # site + server
-```
+O workflow [`.github/workflows/testes.yml`](.github/workflows/testes.yml) roda a suíte inteira em todo push (qualquer branch) e em todo pull request: sobe um PostgreSQL 16 descartável, instala as dependências da API, sobe a API com `RUN_MIGRATIONS=true`, carrega o catálogo de teste e roda `npm test`. Leva uns 2 minutos.
+
+- O resultado aparece na aba **Actions** do GitHub e como ✓/✗ ao lado de cada commit e no pull request. Se der ✗, abra a rodada: o passo que falhou mostra o teste quebrado e, logo abaixo, o log da API.
+- Não usa nenhum segredo e não fala com serviços de verdade: as chaves são geradas na hora, o Mercado Pago recebe credenciais falsas e os endereços de Mercado Pago, e-mail, Cloudinary, Melhor Envio, Google, Sentry e da própria loja ficam bloqueados na máquina do teste.
+- **Recomendado:** em **Settings → Branches → Add branch ruleset** (ou "Add rule") para a `main`, ligue "Require status checks to pass" e escolha **Suíte completa (site + API com Postgres 16)**. Assim nada entra na `main` com teste quebrado.
+- Custo: grátis em repositório público; em repositório privado, a conta gratuita do GitHub inclui 2.000 minutos de Actions por mês (cada rodada usa ~2).
+
+### No seu computador (os mesmos passos do GitHub)
+
+Precisa de um PostgreSQL **com SSL ligado**, porque a API sempre conecta com SSL (o Supabase exige). No Ubuntu/Debian já vem ligado; se aparecer "The server does not support SSL connections", veja como o passo "Ligar SSL no Postgres" do workflow faz.
+
+1. Crie um banco só para testes: `createdb casa_teste`
+2. No `server/.env`: `SUPABASE_DB_URL=postgresql://postgres:postgres@localhost:5432/casa_teste`, `RUN_MIGRATIONS=true`, `NODE_ENV=development`, um `JWT_SECRET` qualquer, `ADMIN_EMAIL`/`ADMIN_PASSWORD` e `MP_ACCESS_TOKEN_TEST`/`MP_PUBLIC_KEY_TEST` (de teste ou inventados)
+3. Suba a API (ela cria as tabelas, as categorias e o admin): `cd server && npm ci && npm start`
+4. Em outro terminal, na raiz do projeto, carregue o catálogo de teste. **Ele apaga pedidos, carrinhos, produtos, kits e cupons do banco indicado: nunca aponte para o Supabase.**
+   ```bash
+   psql "postgresql://postgres:postgres@localhost:5432/casa_teste" -v ON_ERROR_STOP=1 \
+     -c "SET casa.catalogo_teste = 'sim'" -f server/test/fixtures/catalogo-teste.sql
+   ```
+   Sem o `SET casa.catalogo_teste = 'sim'` o script para antes de apagar qualquer coisa.
+5. Rode tudo: `API_TEST_URL=http://localhost:3333 npm test`
+
+O catálogo de teste (`server/test/fixtures/catalogo-teste.sql`) tem 62 produtos, 5 kits e 3 cupons. As imagens são só endereços (os testes não as baixam; o padrão é um servidor local de imagens em `http://localhost:4000/`, troque com `-c "SET casa.catalogo_imagens = 'https://.../'"`). É SQL de propósito: o `node --test` executa qualquer `.js` que estiver dentro de `test/`.
 
 ---
 
@@ -458,6 +473,9 @@ Detalhes do schema: `server/src/database/schema.js`
 6. Configure chaves reais de `MP_*`, `SENDGRID_*` e `MELHOR_ENVIO_*`
 7. Start: `npm start` (em `server/`)
 8. `Procfile`: `web: node src/server.js`
+9. Opcional (recomendado): `SENTRY_DSN` e `SENTRY_ENVIRONMENT` para o monitoramento de erros, e um monitor de queda em `/api/health` (veja [Operação](#-operação-queda-erros-e-backups))
+
+Antes do deploy, confira se a rodada de testes do GitHub (aba **Actions**) do commit está ✓.
 
 ### API no subdomínio (`api.casasopimenta.com.br`)
 
@@ -499,6 +517,94 @@ Hoje o site (`www.casasopimenta.com.br`) e a API (`casa-so-pimenta-api.onrender.
 Hospede em **Netlify**, **Vercel**, **GitHub Pages** ou **Cloudflare Pages**, ou sirva pelo Express em `/site/*`.
 
 Ao hospedar separado, ajuste `API_PRODUCAO_URL` em `site/assets/js/config.js` para a URL real da API (e a mesma URL na CSP do `vercel.json`). Na Vercel, os cabeçalhos de segurança e a CSP vêm do `vercel.json`; os previews seguem as regras de [Ambientes](#-ambientes-produção-teste-e-local).
+
+---
+
+## 🩺 Operação: queda, erros e backups
+
+### `GET /api/health`
+
+Endereço para monitor de queda. Responde `200 {"status":"ok","banco":"ok"}` quando a API está no ar e o banco responde; `503 {"status":"erro","banco":"indisponivel"}` quando o banco falha ou demora mais de 3 segundos. É rápido, não mostra nada interno, não passa pelos limites de requisição (um monitor nunca é bloqueado) e não enche o log de acesso: o log só avisa quando o banco cai e quando volta.
+
+### Monitor de queda (UptimeRobot ou Better Stack)
+
+1. Crie uma conta grátis no [UptimeRobot](https://uptimerobot.com) ou no [Better Stack](https://betterstack.com/uptime). Confira se o plano gratuito permite uso comercial (os termos mudam de tempos em tempos).
+2. Crie um monitor do tipo **HTTP(s)** (no Better Stack, "URL becomes unavailable"):
+   - endereço: `https://casa-so-pimenta-api.onrender.com/api/health`
+   - intervalo: **5 minutos**; tempo limite: 30 segundos
+   - alerta: quando não responder `200` (os dois serviços já tratam 503 e "sem resposta" como fora do ar)
+   - quem recebe: seu e-mail e o app no celular
+3. Opcional: um segundo monitor para o site, `https://www.casasopimenta.com.br` (está na Vercel, não gasta nada do Render).
+4. **Não** monitore a API de teste (veja abaixo).
+
+**Por que só a produção, e o plano do Render.** No plano gratuito, o Render faz a API "dormir" depois de 15 minutos sem visitas; a próxima visita espera perto de 1 minuto para ela acordar. Para uma loja isso custa venda (o cliente desiste no carregamento) e avisos do Mercado Pago podem chegar com a API dormindo. Um monitor a cada 5 minutos mantém a API sempre acordada, mas um serviço gratuito acordado o mês inteiro gasta ~720 a 744 horas, quase todas as **750 horas grátis por mês**, que são **somadas** entre todos os serviços gratuitos (API de produção + API de teste). Quando as horas acabam, o Render suspende os serviços gratuitos até o mês seguinte. Por isso:
+
+- **Recomendado:** passar só a API de produção para o plano pago mais simples do Render (Starter, perto de US$ 7/mês: Dashboard → serviço → Settings → Instance Type). Ela nunca dorme, não gasta as horas grátis, e o monitor a cada 5 minutos serve só para avisar de queda. A API de teste continua grátis e dormindo; acorda sozinha quando um preview a usa.
+- **Tudo grátis:** monitorar a produção a cada 5 minutos (mantém acordada e gasta ~744 h) e **não** monitorar a API de teste. Sobram só umas 6 horas por mês para a API de teste: depois disso ela fica suspensa até o mês virar e os previews da Vercel mostram erro de API. Alternativa: criar a API de teste em outro workspace do Render (pela documentação atual, as horas grátis contam por workspace; confira em Billing).
+- **Evite** um monitor com intervalo maior que 15 minutos "para economizar": a API dorme entre as checagens, cada checagem a acorda (gasta horas do mesmo jeito) e a demora para acordar dispara alarmes falsos.
+
+### Monitoramento de erros (Sentry)
+
+A API manda para o [Sentry](https://sentry.io) os erros que ninguém tratou (os que derrubariam o processo), os erros 5xx e falha do banco ao iniciar. Você recebe um e-mail com o erro, a rota e a linha do código. **Nenhum dado pessoal vai junto**: sem corpo do pedido, sem cabeçalhos/cookies, sem usuário/IP, e e-mail, CPF, telefone, CEP e tokens que apareçam numa mensagem viram `[email]`, `[cpf]`... Só o servidor usa o Sentry (o site não carrega nenhum script dele, então CSP e consentimento de cookies não mudam). Com `SENTRY_DSN` vazia ou ausente fica desligado e o pacote nem é carregado.
+
+Dependência: `@sentry/node` (SDK oficial do Sentry para Node, linha 10, sem binários nativos).
+
+Como ligar (uns 10 minutos):
+
+1. Crie a conta em [sentry.io](https://sentry.io) (plano Developer, grátis: 1 usuário e alguns milhares de erros por mês). A região dos dados (EUA ou União Europeia) tanto faz, porque nada pessoal é enviado.
+2. Crie **dois projetos**, plataforma **Node.js** (ou **Express**): `casa-so-pimenta-api` (produção) e `casa-so-pimenta-api-teste` (teste). Separados, um erro da API de teste nunca vira alarme da loja e um não gasta a cota do outro. Ignore as instruções de instalação que o Sentry mostra: o código já está pronto.
+3. Em cada projeto, copie a **DSN**: Settings → Projects → (o projeto) → **Client Keys (DSN)**. Ela tem a cara de `https://abc123@o456.ingest.us.sentry.io/789`.
+4. Ainda em cada projeto, Settings → **Security & Privacy**: deixe "Data Scrubber" e "Use Default Scrubbers" ligados e ligue **"Prevent Storing of IP Addresses"** (segunda camada de proteção).
+5. No [Render](https://dashboard.render.com), serviço **casa-so-pimenta-api** → **Environment** → Add Environment Variable:
+   - `SENTRY_DSN` = a DSN do projeto de **produção**
+   - `SENTRY_ENVIRONMENT` = `producao`
+
+   e **Save Changes** (o Render reinicia a API sozinho).
+6. No serviço **casa-so-pimenta-api-teste**, o mesmo com a DSN do projeto de **teste** e `SENTRY_ENVIRONMENT` = `teste`.
+7. Confira em **Logs** de cada serviço a linha `Monitoramento de erros (Sentry) ligado. Ambiente: producao, versão 1a2b3c4d5e6f.` A versão é o commit do deploy (o Render informa sozinho em `RENDER_GIT_COMMIT`), então cada erro mostra em qual deploy apareceu.
+8. Avisos: o projeto já vem com alerta por e-mail para erro novo (Sentry → Alerts). Instale o app do Sentry no celular se quiser notificação.
+
+Para desligar, apague `SENTRY_DSN` no Render (ou deixe vazia) e salve. Não coloque a DSN no código nem no `.env` do repositório.
+
+### Backups do banco (Supabase)
+
+**O que o plano oferece** (confira em Supabase → seu projeto → **Database → Backups**; os planos mudam):
+
+- **Free:** não há backup automático que você consiga restaurar pelo painel. A cópia de segurança é a que você mesmo faz (abaixo).
+- **Pro (perto de US$ 25/mês):** backup diário automático guardado por 7 dias, restaurável pelo painel (Database → Backups → Restore). Voltar a qualquer minuto (PITR) é um adicional pago.
+
+Em qualquer plano, faça também o backup manual: é a cópia que fica com você se algo acontecer com a conta.
+
+**Backup manual com `pg_dump`** (uma vez por semana e sempre antes de uma mudança grande):
+
+1. Instale as ferramentas do PostgreSQL na mesma versão do seu Supabase ou mais nova (a versão aparece em Settings → Infrastructure): Windows, instalador do PostgreSQL marcando só "Command Line Tools"; Mac, `brew install libpq`; Linux, `sudo apt install postgresql-client`.
+2. No Supabase, botão **Connect** → **Session pooler** (funciona em qualquer internet; a "Direct connection" exige IPv6). Copie o endereço e **tire a senha** dele.
+3. Rode (a senha do banco é pedida na hora, assim ela não fica gravada no histórico do terminal):
+   ```bash
+   pg_dump "postgresql://postgres.SEU_PROJETO@aws-0-SUA_REGIAO.pooler.supabase.com:5432/postgres" \
+     --schema=public --format=custom --no-owner --no-privileges \
+     --file=casa-so-pimenta-2026-12-08.dump
+   ```
+   `--schema=public` pega as tabelas da loja (o resto do banco é interno do Supabase).
+4. Confira que veio tudo: `pg_restore --list casa-so-pimenta-2026-12-08.dump | grep "TABLE DATA"` deve listar `orders`, `products`, `users`, `coupons`...
+5. **Guarde com segurança: o arquivo tem nome, e-mail, telefone, CPF e endereço dos clientes (LGPD).**
+   - Criptografe antes de guardar: `gpg --symmetric --cipher-algo AES256 casa-so-pimenta-2026-12-08.dump` (ou 7-Zip com senha e criptografia AES-256) e apague o `.dump` aberto. A senha vai num gerenciador de senhas.
+   - Guarde em dois lugares seus (computador + HD externo ou nuvem pessoal). Nunca no GitHub, e-mail, WhatsApp ou pasta compartilhada.
+   - Fique só com as últimas 4 cópias e apague as antigas.
+   - Não automatize isso pelo GitHub Actions: o backup ficaria guardado fora do seu controle, com dados de clientes.
+
+**Teste a restauração** (a cada 1 a 3 meses), num banco descartável no seu computador. Nunca restaure no Supabase de produção nem no de teste (o de teste é usado pelos previews da Vercel e não deve ter dados de clientes). Com o [Docker](https://www.docker.com) instalado:
+
+```bash
+gpg --output restauracao.dump --decrypt casa-so-pimenta-2026-12-08.dump.gpg
+docker run --name restauracao -e POSTGRES_PASSWORD=teste -e POSTGRES_DB=restauracao -p 5433:5432 -d postgres:17
+# espere uns 10 segundos o banco subir; a senha pedida é "teste"
+pg_restore -h localhost -p 5433 -U postgres -d restauracao --no-owner --no-privileges restauracao.dump
+psql -h localhost -p 5433 -U postgres -d restauracao \
+  -c "SELECT (SELECT count(*) FROM orders) AS pedidos, (SELECT count(*) FROM products) AS produtos, (SELECT count(*) FROM users) AS contas"
+```
+
+Um aviso `schema "public" already exists` no `pg_restore` é normal. Compare os números com o painel admin. Deu certo? Apague tudo o que tem dado de cliente: `docker rm -f restauracao` e o arquivo `restauracao.dump`. Use `postgres:15` no lugar de `postgres:17` se o seu Supabase for da versão 15.
 
 ---
 
