@@ -315,10 +315,15 @@ main {
   box-shadow: 0 6px 20px rgba(0, 0, 0, 0.12);
 }
 
+/* moldura quadrada fixa (cards da mesma altura) e a foto inteira dentro dela, sem cortar nem
+   distorcer; o padding impede que as pontas da foto encostem nos cantos arredondados do card */
 .semelhante-card img {
   width: 100%;
   aspect-ratio: 1 / 1;
-  object-fit: cover;
+  padding: 8px;
+  object-fit: contain;
+  object-position: center;
+  background: var(--cor-branco);
   display: block;
 }
 
