@@ -108,12 +108,29 @@ export function htmlSeletorStatus(order, ui, opcoes) {
   '</select>';
 }
 
+/* orders.cancel_reason: por que o pedido foi cancelado (cancelados antes desta informação não têm) */
+export const MOTIVOS_CANCELAMENTO = {
+  pix_vencido: 'Pix vencido sem pagamento',
+  pagamento_cancelado: 'Pagamento cancelado no Mercado Pago',
+  pagamento_estornado: 'Pagamento estornado',
+  cliente: 'Cancelado pelo cliente',
+  admin: 'Cancelado pela loja'
+};
+
+export function motivoCancelamento(order) {
+  if (!order || order.status !== 'cancelled' || !Object.prototype.hasOwnProperty.call(MOTIVOS_CANCELAMENTO, order.cancel_reason || '')) return '';
+  return MOTIVOS_CANCELAMENTO[order.cancel_reason];
+}
+
 export function htmlSeloFinal(order) {
   var classe = BADGE_CLASS[order.status] || 'badge-neutral';
   var detalhe = '';
   if (order.status === 'withdrawn') {
     var quando = formatarDataHora(order.withdrawn_at);
     detalhe = 'Código validado' + (quando ? ' · ' + quando : '');
+  } else if (motivoCancelamento(order)) {
+    var quandoCancelou = formatarDataHora(order.cancelled_at);
+    detalhe = motivoCancelamento(order) + (quandoCancelou ? ' · ' + quandoCancelou : '');
   }
   return '<div class="status-final">' +
     '<span class="badge ' + classe + '">' + escapeHtml(rotuloStatus(order.status)) + '</span>' +

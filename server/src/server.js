@@ -32,6 +32,7 @@ import { pool } from './database/connection.js';
 import { copiarCatalogoSeVazio } from './database/copiarCatalogo.js';
 import { criarVerificadorDeOrigem } from './utils/origensPermitidas.js';
 import { configCookieSessao, resumoCookieSessao } from './utils/cookieSessao.js';
+import { iniciarRotinaPixVencido } from './services/pixVencido.js';
 
 dotenv.config();
 
@@ -181,6 +182,8 @@ async function start() {
     }
     app.listen(PORT, () => {
       console.log(`Servidor rodando em http://localhost:${PORT}`);
+      // pedidos com Pix vencido e não pago viram cancelados (no boot e a cada poucos minutos)
+      iniciarRotinaPixVencido();
     });
   } catch (err) {
     console.error('Erro ao inicializar o banco de dados:', err);

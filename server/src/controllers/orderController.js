@@ -8,6 +8,7 @@ import { getMailFrom } from '../utils/mailFrom.js';
 import { sendMail } from '../utils/mailer.js';
 import { calcularValorPagamento, buscarDescontoPixPercent } from '../utils/valorPagamento.js';
 import { formaPagamentoValida, validarCupom, calcularDescontoCupom, agoraParaCupom, respostaErroCupom, identificarCliente, clienteJaUsouCupom, VALIDACAO_CUPOM_JA_USADO } from '../utils/cupom.js';
+import { aoCancelarPedido } from '../services/cancelamentoPedido.js';
 import crypto from 'crypto';
 
 function generatePickupCode() {
@@ -550,28 +551,66 @@ export async function updateOrderStatus(req, res) {
     const { id } = req.params;
     const { status: newStatus, tracking_code, tracking_url } = req.body;
 
-    const orderResult = await pool.query('SELECT * FROM orders WHERE id = $1', [id]);
-    const order = orderResult.rows[0];
+    /* troca de status com o pedido travado (FOR UPDATE): não atropela o aviso de pagamento nem a
+       rotina do Pix vencido. Cancelamento devolve o uso do cupom na mesma transação. */
+    const client = await pool.connect();
+    let order;
+    let pickupCode = null;
+    try {
+      await client.query('BEGIN');
+      const orderResult = await client.query('SELECT * FROM orders WHERE id = $1 FOR UPDATE', [id]);
+      order = orderResult.rows[0];
 
-    if (!order) {
-      return res.status(404).json({ message: 'Pedido não encontrado.' });
+      if (!order) {
+        await client.query('ROLLBACK');
+        return res.status(404).json({ message: 'Pedido não encontrado.' });
+      }
+
+      if (!canTransition(order.status, newStatus, order.delivery_type)) {
+        await client.query('ROLLBACK');
+        return res.status(400).json({
+          message: `Transição de "${order.status}" para "${newStatus}" não é permitida para ${order.delivery_type === 'pickup' ? 'retirada' : 'entrega'}.`
+        });
+      }
+
+      if (newStatus === 'withdrawn') {
+        await client.query('ROLLBACK');
+        return res.status(400).json({
+          message: 'Confirmação de retirada deve ser feita com validação do código de retirada.'
+        });
+      }
+
+      if (order.delivery_type === 'pickup' && newStatus === 'ready_for_pickup') {
+        pickupCode = generatePickupCode();
+        await client.query(`
+          UPDATE orders
+          SET status = $1, pickup_code = $2, pickup_code_generated_at = CURRENT_TIMESTAMP,
+              updated_at = CURRENT_TIMESTAMP
+          WHERE id = $3
+        `, [newStatus, pickupCode, id]);
+      } else {
+        await client.query(`
+          UPDATE orders
+          SET status = $1,
+              tracking_code = COALESCE($2, tracking_code),
+              tracking_url = COALESCE($3, tracking_url),
+              updated_at = CURRENT_TIMESTAMP
+          WHERE id = $4
+        `, [newStatus, tracking_code || null, tracking_url || null, id]);
+        if (newStatus === 'cancelled') {
+          await aoCancelarPedido(client, order.id, 'admin');
+        }
+      }
+
+      await client.query('COMMIT');
+    } catch (err) {
+      await client.query('ROLLBACK').catch(() => {});
+      throw err;
+    } finally {
+      client.release();
     }
 
     const currentStatus = order.status;
-    const deliveryType = order.delivery_type;
-
-    if (!canTransition(currentStatus, newStatus, deliveryType)) {
-      return res.status(400).json({
-        message: `Transição de "${currentStatus}" para "${newStatus}" não é permitida para ${deliveryType === 'pickup' ? 'retirada' : 'entrega'}.`
-      });
-    }
-
-    if (newStatus === 'withdrawn') {
-      return res.status(400).json({
-        message: 'Confirmação de retirada deve ser feita com validação do código de retirada.'
-      });
-    }
-
     const fromAddr = getMailFrom();
 
     async function sendStatusEmail(updatedFields, subject) {
@@ -589,16 +628,7 @@ export async function updateOrderStatus(req, res) {
       }
     }
 
-    if (deliveryType === 'pickup' && newStatus === 'ready_for_pickup') {
-      const pickupCode = generatePickupCode();
-
-      await pool.query(`
-        UPDATE orders
-        SET status = $1, pickup_code = $2, pickup_code_generated_at = CURRENT_TIMESTAMP,
-            updated_at = CURRENT_TIMESTAMP
-        WHERE id = $3
-      `, [newStatus, pickupCode, id]);
-
+    if (pickupCode) {
       console.log(`Pedido #${id} pronto para retirada. Código: ${pickupCode}`);
 
       await sendStatusEmail(
@@ -611,15 +641,6 @@ export async function updateOrderStatus(req, res) {
         pickup_code: pickupCode
       });
     }
-
-    await pool.query(`
-      UPDATE orders
-      SET status = $1,
-          tracking_code = COALESCE($2, tracking_code),
-          tracking_url = COALESCE($3, tracking_url),
-          updated_at = CURRENT_TIMESTAMP
-      WHERE id = $4
-    `, [newStatus, tracking_code || null, tracking_url || null, id]);
 
     const subjectLabels = {
       confirmed: 'confirmado',
@@ -719,24 +740,41 @@ export async function cancelMyOrder(req, res) {
     const { id } = req.params;
     const userId = req.user.id;
 
-    const orderResult = await pool.query('SELECT * FROM orders WHERE id = $1 AND user_id = $2', [id, userId]);
-    const order = orderResult.rows[0];
+    /* pedido travado (FOR UPDATE) da conferência até o cancelamento: um pagamento confirmado no
+       meio não é atropelado. O uso do cupom volta na mesma transação. */
+    const client = await pool.connect();
+    let order;
+    try {
+      await client.query('BEGIN');
+      const orderResult = await client.query('SELECT * FROM orders WHERE id = $1 AND user_id = $2 FOR UPDATE', [id, userId]);
+      order = orderResult.rows[0];
 
-    if (!order) {
-      return res.status(404).json({ message: 'Pedido não encontrado.' });
+      if (!order) {
+        await client.query('ROLLBACK');
+        return res.status(404).json({ message: 'Pedido não encontrado.' });
+      }
+
+      if (order.status === 'cancelled') {
+        await client.query('ROLLBACK');
+        return res.status(400).json({ message: 'Este pedido já foi cancelado.' });
+      }
+
+      if (!['pending', 'confirmed'].includes(order.status)) {
+        await client.query('ROLLBACK');
+        return res.status(400).json({ message: 'Só é possível cancelar pedidos com status "Pendente" ou "Confirmado".' });
+      }
+
+      await client.query(`
+        UPDATE orders SET status = 'cancelled', updated_at = CURRENT_TIMESTAMP WHERE id = $1
+      `, [order.id]);
+      await aoCancelarPedido(client, order.id, 'cliente');
+      await client.query('COMMIT');
+    } catch (err) {
+      await client.query('ROLLBACK').catch(() => {});
+      throw err;
+    } finally {
+      client.release();
     }
-
-    if (order.status === 'cancelled') {
-      return res.status(400).json({ message: 'Este pedido já foi cancelado.' });
-    }
-
-    if (!['pending', 'confirmed'].includes(order.status)) {
-      return res.status(400).json({ message: 'Só é possível cancelar pedidos com status "Pendente" ou "Confirmado".' });
-    }
-
-    await pool.query(`
-      UPDATE orders SET status = 'cancelled', updated_at = CURRENT_TIMESTAMP WHERE id = $1
-    `, [id]);
 
     console.log(`Pedido #${id} cancelado pelo cliente ${userId}.`);
 
