@@ -146,7 +146,7 @@ async function cancelarSeAindaVencido(conferido, statusMP) {
     await client.query(`
       UPDATE orders
       SET status = 'cancelled', payment_status = 'cancelled',
-          payment_mp_status = COALESCE($2, payment_mp_status, 'expired'),
+          payment_mp_status = COALESCE($2, payment_mp_status),
           pix_qr_code_base64 = NULL,
           updated_at = CURRENT_TIMESTAMP
       WHERE id = $1

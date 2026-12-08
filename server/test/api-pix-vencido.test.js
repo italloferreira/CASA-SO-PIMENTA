@@ -231,6 +231,7 @@ test('Mercado Pago fora do ar: fica para a próxima rodada; vencido há mais de 
   const o = await pedido(antigo.id);
   assert.equal(o.status, 'cancelled');
   assert.equal(o.cancel_reason, 'pix_vencido');
+  assert.equal(o.payment_mp_status, 'action_required', 'sem confirmar no Mercado Pago, fica o último status conhecido');
   assert.equal(await usosDoCupom(), usos - 1, 'só o antigo devolveu o uso');
 
   // voltou: o recente é conferido e cancelado
