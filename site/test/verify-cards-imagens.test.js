@@ -34,14 +34,14 @@ test('home: foto do card inteira na moldura fixa (contain, sem esticar), fundo n
   assert.doesNotMatch(css, /\.cartao-img\s*\{[^}]*object-fit: (cover|fill)/);
 });
 
-test('listagens: só a foto (filha direta do card) usa contain; o ícone do botão não ganha fundo', () => {
+test('listagens: a foto do card usa contain; o ícone do botão do carrinho fica de fora (sem fundo)', () => {
   const css = ler('assets/css/produtos.css');
-  const r = blocoUnico(css, '.cartao > img');
+  const r = blocoUnico(css, '.cartao img:not(button img)');
   assert.match(r, /object-fit: contain/);
   assert.match(r, /background-color: var\(--cor-branco\)/);
   assert.match(blocoUnico(css, '.cartao img'), /height: 60%/, 'moldura fixa');
   assert.doesNotMatch(blocoUnico(css, '.cartao button img'), /background/);
-  assert.doesNotMatch(css, /\.cartao( >)? img\s*\{[^}]*object-fit: (cover|fill)/);
+  assert.doesNotMatch(css, /\.cartao img[^{]*\{[^}]*object-fit: (cover|fill)/);
 });
 
 test('semelhantes do detalhe: moldura quadrada fixa com a foto inteira (contain, não cover)', () => {

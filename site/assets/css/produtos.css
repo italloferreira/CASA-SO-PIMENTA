@@ -287,10 +287,10 @@ input[type="search"]::-webkit-search-cancel-button {
     height: 60%;
 }
 
-/* Imagem do card (só a foto, filha direta do .cartao; o ícone do botão fica de fora): moldura de
-   tamanho fixo (cards com a mesma altura) e a foto inteira dentro dela, em qualquer proporção, sem
-   distorcer nem cortar; a sobra fica no fundo neutro. Mesmo critério da foto do detalhe. */
-.cartao > img{
+/* Foto do card (o ícone do botão do carrinho fica de fora): moldura de tamanho fixo (cards com a
+   mesma altura) e a foto inteira dentro dela, em qualquer proporção, sem distorcer nem cortar; a
+   sobra fica no fundo neutro. Mesmo critério da foto do detalhe. */
+.cartao img:not(button img){
     object-fit: contain;
     object-position: center;
     background-color: var(--cor-branco);
