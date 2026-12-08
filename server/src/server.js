@@ -25,6 +25,7 @@ import cspReportRoutes from './routes/cspReportRoutes.js';
 import { getMpPublicKey } from './controllers/paymentController.js';
 import { getSitemap, getMerchantFeed } from './controllers/seoController.js';
 import { getCatalogo } from './controllers/catalogoController.js';
+import { getHealth } from './controllers/healthController.js';
 
 import { createTables } from './database/schema.js';
 import { seedDatabase } from './database/seed.js';
@@ -48,6 +49,9 @@ const isOriginAllowed = criarVerificadorDeOrigem({
 });
 
 app.use(helmet());
+
+// monitor de queda: antes de CORS, log de acesso e limites de requisição (nunca é bloqueado nem enche o log)
+app.get('/api/health', getHealth);
 
 // relatórios da Content-Security-Policy do site (vercel.json). Fica antes do CORS e do morgan:
 // o navegador manda de qualquer página (inclusive dos previews) e a rota já resume cada relatório no log
