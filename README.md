@@ -69,7 +69,9 @@ Mais do que uma loja virtual, o projeto funciona como uma base completa para ven
 - [x] **Finalização de pedido** com cálculo automático de frete
 - [x] **Meios de pagamento** via **Mercado Pago (Pix/Checkout)**
 - [x] **Acompanhamento de pedidos** (histórico e detalhes)
-- [x] **Minha conta** (dados cadastrais e endereço)
+- [x] **Minha conta** (dados cadastrais e endereço), com **baixar meus dados** e **excluir minha conta** (LGPD)
+- [x] **Endereços amigáveis** `/produto/<slug>` e `/kit/<slug>` (o antigo `?id=` continua valendo)
+- [x] **Fotos no tamanho certo** de cada lugar, pedidas ao Cloudinary (WebP/AVIF, largura por tela)
 - [x] **Cupom de desconto** integrado ao checkout, valendo só nas formas de pagamento escolhidas para cada cupom (padrão: só Pix); cada cliente usa cada cupom uma única vez
 
 ### ⚙️ Área Administrativa
@@ -287,6 +289,33 @@ No ambiente de teste aparece uma faixa discreta no topo. **Sem `API_TESTE_URL`**
 
 ---
 
+## 🔗 Endereços amigáveis de produto e kit
+
+- **Endereço:** `https://www.casasopimenta.com.br/produto/<slug>` e `/kit/<slug>` (o `slug` único de `products`/`kits`). No `vercel.json`, `rewrites` mostram neles as páginas de detalhe (o endereço não muda) e `redirects` tiram a barra do fim (`/produto/x/` → `/produto/x`, 308).
+- **O detalhe** (`detalhe.js`, `detalhe-kit.js`) lê o slug do caminho e continua aceitando o endereço antigo `.../detalhe/index.html?id=<id>`. A API responde pelos dois (`GET /api/products/:id` e `/api/kits/:id`, e os `/similar`); id ou slug fora do formato responde 400, inexistente 404 (a página mostra "não encontrado" e marca `noindex`).
+- **Quem usa o endereço novo:** todos os links do site (home, categorias, marcas, kits, semelhantes) via `linkProduto`/`linkKit` (`config.js`), o `canonical`/`og:url`/JSON-LD (`seo.js`), o `sitemap.xml` e o `link` do feed do Google Merchant (`seoController.js`). Os ids `P-<id>`/`KIT-<id>` do feed e dos pixels não mudaram. Quem chega pelo `?id=` vê a página normalmente, com o canonical apontando para o endereço novo.
+- **Regra do slug "limpo"** (igual no site e na API — `server/src/utils/enderecosSite.js` e `caminhoDetalhe` no `config.js`, conferidas por teste): minúsculas, números e hífens, sem ser só números, até 200 caracteres. Slug fora disso (digitado à mão no admin) continua no endereço `?id=` em todo lugar.
+- **Onde vale:** produção e previews `*.vercel.app` (têm os rewrites). Fora da Vercel (API local servindo `/site`, Live Server, túnel) os links continuam no `?id=`.
+- **Kits novos** criados sem slug ganham o slug do nome (`kit-churrasco`, `kit-churrasco-2`...). Kits antigos podem ter slug com o horário no fim (`kit-churrasco-1733412345678`): funcionam, só ficam mais longos.
+- **Atenção ao renomear produto no admin:** o campo Slug é refeito a partir do nome, e o endereço antigo deixa de abrir (o Google acha o novo pelo sitemap). Para manter o endereço, confira o campo Slug antes de salvar.
+- **Ordem de deploy:** site (Vercel) e API (Render) podem ir em qualquer ordem. Com a API antiga, o detalhe procura o slug na lista de produtos/kits e os semelhantes vêm pelo id. Só o sitemap e o feed da API nova apontam para `/produto/...`: se a Vercel for revertida para antes desta versão, reverta a API também.
+- **Teste:** `site/test/helpers/vercel-sim.js` é um simulador da Vercel (headers, redirects, arquivos e rewrites do `vercel.json`); `site/test/verify-urls-amigaveis.test.js` abre nele cada endereço do sitemap e do feed.
+
+### Fotos no tamanho certo (Cloudinary)
+
+`imgUrl(url, lugar)`, `imgSrcset` e `imgAtributos` (`config.js`) pedem ao Cloudinary `f_auto,q_auto,c_limit,w_<largura>` (WebP/AVIF conforme o navegador, qualidade automática, reduz até a largura e nunca aumenta) e montam `srcset`/`sizes` para o navegador escolher pela tela. Lugares (`TAMANHOS_FOTO`): `card` 200–800 px, `detalhe` 480–1200, `miniatura` 160, `semelhante` 200–600, `carrinho` 200 (a foto guardada no carrinho), `banner` 640–1920. URLs que não são `https://res.cloudinary.com/.../image/upload/...` (imagens do site, uploads locais, imagens de teste) ficam iguais; transformações que já estiverem na URL continuam valendo. A CSP já libera `res.cloudinary.com` em `img-src`. Medição com um Cloudinary simulado (fotos de exemplo de 77–84 KB e banner PNG de 2,3 MB): home de 5,2 MB para 0,3 MB no computador, página de categoria −78% (computador) e −42% (celular 3x), detalhe −80%/−52%; com fotos originais maiores a economia é maior.
+
+## 🔒 LGPD na "Minha conta"
+
+- **Baixar meus dados:** botão em "Seus dados e privacidade" gera `meus-dados-casa-so-pimenta-<data>.json` (`GET /api/users/me/dados`) com o cadastro, os pedidos da conta (com itens, endereço e CPF informado) e o carrinho guardado. Sem senha (hash), sem dados internos de pagamento.
+- **Excluir minha conta** (`DELETE /api/users/me`): confirma com a senha; conta criada ou ligada pelo login com Google (sem senha conhecida) confirma digitando `EXCLUIR` (conta só com senha não pode usar o `EXCLUIR`). Apaga o cadastro (`users`: nome, e-mail, telefone, endereço, senha, `google_id`), o carrinho e os pedidos de troca de senha (`ON DELETE CASCADE`) e as tentativas de login do e-mail; apaga o cookie de sessão. Com as sessões revogáveis, token de usuário que não existe mais deixa de valer. Limite: 10 tentativas por conta a cada 15 minutos.
+- **Os pedidos ficam** (nome, CPF, contato, endereço, itens, valores): obrigação fiscal de 5 anos (CTN arts. 173 e 195) e defesa do consumidor (CDC art. 27), como a LGPD permite (art. 16, I). Eles perdem o vínculo com a conta (`orders.user_id = NULL`): não aparecem em "Meus pedidos" e não servem para login. A regra de um uso por cupom continua valendo pelo CPF/e-mail/telefone dos pedidos.
+- **Não exclui:** administrador (fale com o responsável) e conta com pedido em andamento (pago e não entregue/retirado, ou com Pix/cartão que ainda pode ser pago) — a exclusão espera o pedido terminar.
+- **Sessão vencida ou revogada:** a "Minha conta" trata 401 como fim da sessão (limpa a sessão local e leva ao login).
+- A Política de Privacidade (seções 2, 8 e 9) explica esses direitos e prazos.
+
+---
+
 ## 🚀 Como Rodar Localmente
 
 ### Pré-requisitos
@@ -400,10 +429,13 @@ Detalhes do schema: `server/src/database/schema.js`
 | POST | `/api/auth/forgot-password` | Recuperação de senha | Público |
 | POST | `/api/auth/reset-password` | Redefinir senha | Público |
 | GET | `/api/products` | Listar produtos | Público |
-| GET | `/api/products/:slug` | Detalhes do produto | Público |
-| GET | `/api/products/:id/similar?limit=8` | Produtos semelhantes (máx. 12) | Público |
+| GET | `/api/products/:id` | Detalhes do produto (`:id` = id ou slug) | Público |
+| GET | `/api/products/:id/similar?limit=8` | Produtos semelhantes (máx. 12; id ou slug) | Público |
 | GET | `/api/kits` | Listar kits | Público |
-| GET | `/api/kits/:id/similar?limit=8` | Kits semelhantes (máx. 12) | Público |
+| GET | `/api/kits/:id` | Detalhes do kit (id ou slug) | Público |
+| GET | `/api/kits/:id/similar?limit=8` | Kits semelhantes (máx. 12; id ou slug) | Público |
+| GET | `/api/users/me/dados` | Baixar meus dados (JSON: cadastro, pedidos, carrinho) | Usuário |
+| DELETE | `/api/users/me` | Excluir minha conta (`{ senha }` ou, conta do Google, `{ confirmacao: "EXCLUIR" }`) | Usuário |
 | GET | `/api/categories` | Listar categorias | Público |
 | GET/POST/PUT/DELETE | `/api/cart` | Carrinho | Opcional |
 | POST | `/api/coupons/validate` | Validar cupom (devolve `allowed_payment_methods`; com `payment_method`, confere também a forma) | Usuário |
