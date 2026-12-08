@@ -707,6 +707,14 @@ function getCarrinho() {
   return JSON.parse(localStorage.getItem('carrinho')) || [];
 }
 
+/* mesmo item do carrinho = mesmo tipo + mesmo id (produto 11 e kit 11 são itens diferentes;
+   item sem tipo, de carrinho antigo, é produto). Mesma regra do carrinho.js. */
+function mesmoItemDoCarrinho(a, b) {
+  var tipoA = a && a.tipo === 'kit' ? 'kit' : 'produto';
+  var tipoB = b && b.tipo === 'kit' ? 'kit' : 'produto';
+  return tipoA === tipoB && String(a && a.id) === String(b && b.id);
+}
+
 function calcularSubtotal() {
   var carrinho = getCarrinho();
   var total = 0;
@@ -859,7 +867,7 @@ window.confirmarPedido = function () {
 
   if (itensDisponiveis.length < carrinho.length) {
     var removidos = carrinho.filter(function (item) {
-      return !itensDisponiveis.some(function (d) { return d.id == item.id; });
+      return !itensDisponiveis.some(function (d) { return mesmoItemDoCarrinho(d, item); });
     });
     var nomes = removidos.map(function (i) { return i.nome; }).join(', ');
     var continuar = confirm('Os seguintes itens foram removidos por estarem indispon\u00edveis:\n\n' + nomes + '\n\nDeseja continuar com os itens dispon\u00edveis?');
