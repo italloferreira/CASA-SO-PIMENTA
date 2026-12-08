@@ -4,6 +4,7 @@ import { readFileSync } from 'fs';
 import path from 'path';
 import vm from 'vm';
 import { fileURLToPath } from 'url';
+import { instalarLinksEFotos } from './helpers/config-links.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const SITE_DIR = path.resolve(__dirname, '..');
@@ -78,6 +79,7 @@ async function montarPagina(categoria, atrasos = {}) {
   ctx.escapeHtml = (s) => s;
   ctx.CATEGORIAS_GRANEL_100G = [];
   vm.createContext(ctx);
+  instalarLinksEFotos(ctx);
   vm.runInContext(PRODUTOS_JS, ctx);
   onDomReady();
 

@@ -14,10 +14,65 @@ window.escapeHtml = function (str) {
     .replace(/'/g, '&#039;');
 };
 
+/* ── Identidade dos itens: tipo + id ──
+   Produto e kit têm ids independentes (produto 11 e kit 11 são coisas diferentes), então todo item
+   do carrinho é identificado pelo par tipo + id: somar, diminuir, remover e a disponibilidade.
+   Item salvo antes do campo "tipo" existir (carrinho antigo no navegador) é um produto. */
+function tipoItemCarrinho(item) {
+  return item && item.tipo === 'kit' ? 'kit' : 'produto';
+}
+
+function chaveItemCarrinho(item) {
+  return tipoItemCarrinho(item) + ':' + String(item && item.id);
+}
+
+function mesmoItemCarrinho(a, b) {
+  return chaveItemCarrinho(a) === chaveItemCarrinho(b);
+}
+
+window.tipoItemCarrinho = tipoItemCarrinho;
+window.chaveItemCarrinho = chaveItemCarrinho;
+window.mesmoItemCarrinho = mesmoItemCarrinho;
+
+/* lê o carrinho do navegador; item sem tipo vira produto (vale para os carrinhos antigos) */
+function lerCarrinho() {
+  var carrinho;
+  try {
+    carrinho = JSON.parse(localStorage.getItem('carrinho'));
+  } catch (e) {
+    carrinho = null;
+  }
+  if (!Array.isArray(carrinho)) return [];
+  return carrinho.filter(function (item) { return item && item.id !== undefined && item.id !== null; })
+    .map(function (item) {
+      item.tipo = tipoItemCarrinho(item);
+      return item;
+    });
+}
+
+window.lerCarrinho = lerCarrinho;
+
+/* disponibilidadeCache: { 'produto:11': { stock, is_active }, 'kit:11': {...} } */
+function guardarDisponibilidade(tipo, dados) {
+  if (!dados || typeof dados !== 'object') return;
+  Object.keys(dados).forEach(function (id) {
+    window.disponibilidadeCache[tipo + ':' + id] = dados[id];
+  });
+}
+
+function idsDoTipo(carrinho, tipo) {
+  var ids = [];
+  carrinho.forEach(function (item) {
+    var id = String(item.id);
+    if (tipoItemCarrinho(item) === tipo && ids.indexOf(id) === -1) ids.push(id);
+  });
+  return ids;
+}
+
 window.carregarDisponibilidade = function (callback) {
-  var carrinho = JSON.parse(localStorage.getItem('carrinho')) || [];
-  var productIds = carrinho.filter(function (i) { return i.tipo !== 'kit'; }).map(function (i) { return i.id; });
-  var kitIds = carrinho.filter(function (i) { return i.tipo === 'kit'; }).map(function (i) { return i.id; });
+  var carrinho = lerCarrinho();
+  var productIds = idsDoTipo(carrinho, 'produto');
+  var kitIds = idsDoTipo(carrinho, 'kit');
 
   var pending = 0;
   function done() {
@@ -27,10 +82,10 @@ window.carregarDisponibilidade = function (callback) {
 
   if (productIds.length > 0) {
     pending++;
-    fetch(API + '/api/products/status?ids=' + productIds.join(','))
+    fetch(API + '/api/products/status?ids=' + productIds.map(encodeURIComponent).join(','))
       .then(function (r) { return r.json(); })
       .then(function (data) {
-        window.disponibilidadeCache = Object.assign(window.disponibilidadeCache, data);
+        guardarDisponibilidade('produto', data);
         done();
       })
       .catch(function () { done(); });
@@ -38,10 +93,10 @@ window.carregarDisponibilidade = function (callback) {
 
   if (kitIds.length > 0) {
     pending++;
-    fetch(API + '/api/kits/status?ids=' + kitIds.join(','))
+    fetch(API + '/api/kits/status?ids=' + kitIds.map(encodeURIComponent).join(','))
       .then(function (r) { return r.json(); })
       .then(function (data) {
-        window.disponibilidadeCache = Object.assign(window.disponibilidadeCache, data);
+        guardarDisponibilidade('kit', data);
         done();
       })
       .catch(function () { done(); });
@@ -53,7 +108,7 @@ window.carregarDisponibilidade = function (callback) {
 };
 
 function estaDisponivel(item) {
-  var status = window.disponibilidadeCache[String(item.id)];
+  var status = window.disponibilidadeCache[chaveItemCarrinho(item)];
   if (!status) return true;
   return !!status.stock && status.is_active !== 0;
 }
@@ -128,7 +183,7 @@ if (carrinhoOverlay) {
 
 /* ── Finalizar pedido ── */
 function finalizarPedido() {
-  const carrinho = JSON.parse(localStorage.getItem('carrinho')) || [];
+  const carrinho = lerCarrinho();
 
   if (carrinho.length === 0) {
     alert('Seu carrinho está vazio.');
@@ -157,56 +212,73 @@ function finalizarPedido() {
   window.location.href = '/site/pages/checkout/index.html';
 }
 
-/* ── Funções do carrinho ── */
-window.addCarrinho = function (produto) {
-  let carrinho = JSON.parse(localStorage.getItem('carrinho')) || [];
-  const existente = carrinho.find(item => item.id == produto.id);
+/* ── Funções do carrinho ──
+   Item novo ou já no carrinho: decide pelo tipo + id (produto 11 e kit 11 ficam separados). */
+function somarAoCarrinho(produto, quantidade) {
+  var carrinho = lerCarrinho();
+  var novo = {
+    id: produto.id,
+    nome: produto.nome,
+    valor: Number(produto.valor),
+    img: produto.img,
+    quantidade: quantidade,
+    tipo: tipoItemCarrinho(produto)
+  };
+  var existente = carrinho.find(function (item) { return mesmoItemCarrinho(item, novo); });
 
   if (existente) {
-    existente.quantidade += 1;
+    existente.quantidade += quantidade;
   } else {
-    carrinho.push({
-      id: produto.id,
-      nome: produto.nome,
-      valor: Number(produto.valor),
-      img: produto.img,
-      quantidade: 1,
-      tipo: produto.tipo || 'produto'
-    });
+    carrinho.push(novo);
   }
 
   salvarCarrinho(carrinho);
+}
+
+window.addCarrinho = function (produto) {
+  somarAoCarrinho(produto, 1);
   renderizarCarrinho();
   atualizarBadgeCarrinho();
   rastrearAdicaoAoCarrinho(produto, 1);
 };
 
-window.aumentarQuantidade = function (id) {
-  let carrinho = JSON.parse(localStorage.getItem('carrinho')) || [];
-  const item = carrinho.find(p => p.id == id);
+/* id e tipo do item (sem tipo: produto, como nos carrinhos antigos) */
+window.aumentarQuantidade = function (id, tipo) {
+  var alvo = { id: id, tipo: tipo };
+  var carrinho = lerCarrinho();
+  var item = carrinho.find(function (p) { return mesmoItemCarrinho(p, alvo); });
   if (item) item.quantidade += 1;
-  salvarCarrinho(carrinho);
-  renderizarCarrinho();
-};
-
-window.diminuirQuantidade = function (id) {
-  let carrinho = JSON.parse(localStorage.getItem('carrinho')) || [];
-  const item = carrinho.find(p => p.id == id);
-  if (item) {
-    item.quantidade -= 1;
-    if (item.quantidade <= 0) carrinho = carrinho.filter(p => p.id != id);
-  }
-  salvarCarrinho(carrinho);
-  renderizarCarrinho();
-};
-
-window.removerDoCarrinho = function (id) {
-  let carrinho = JSON.parse(localStorage.getItem('carrinho')) || [];
-  carrinho = carrinho.filter(item => item.id != id);
   salvarCarrinho(carrinho);
   renderizarCarrinho();
   atualizarBadgeCarrinho();
 };
+
+window.diminuirQuantidade = function (id, tipo) {
+  var alvo = { id: id, tipo: tipo };
+  var carrinho = lerCarrinho();
+  var item = carrinho.find(function (p) { return mesmoItemCarrinho(p, alvo); });
+  if (item) {
+    item.quantidade -= 1;
+    if (item.quantidade <= 0) carrinho = carrinho.filter(function (p) { return !mesmoItemCarrinho(p, alvo); });
+  }
+  salvarCarrinho(carrinho);
+  renderizarCarrinho();
+  atualizarBadgeCarrinho();
+};
+
+window.removerDoCarrinho = function (id, tipo) {
+  var alvo = { id: id, tipo: tipo };
+  var carrinho = lerCarrinho().filter(function (item) { return !mesmoItemCarrinho(item, alvo); });
+  salvarCarrinho(carrinho);
+  renderizarCarrinho();
+  atualizarBadgeCarrinho();
+};
+
+/* botões do item: id e tipo vão em data-* (escapados) e o clique é tratado em ouvirBotoesDoCarrinho */
+function botaoDoItem(acao, item, conteudo, desabilitado) {
+  return '<button type="button" data-acao-carrinho="' + acao + '" data-id="' + escapeHtml(String(item.id)) + '"' +
+    ' data-tipo="' + tipoItemCarrinho(item) + '"' + (desabilitado ? ' disabled' : '') + '>' + conteudo + '</button>';
+}
 
 window.renderizarCarrinho = function () {
   const produtoCarrinho = document.getElementById('produtoCarrinho');
@@ -214,7 +286,7 @@ window.renderizarCarrinho = function () {
 
   if (!produtoCarrinho || !totalCarrinho) return;
 
-  const carrinho = JSON.parse(localStorage.getItem('carrinho')) || [];
+  const carrinho = lerCarrinho();
 
   produtoCarrinho.innerHTML = '';
 
@@ -225,6 +297,7 @@ window.renderizarCarrinho = function () {
   }
 
   let totalGeral = 0;
+  let html = '';
 
   carrinho.forEach(function (item) {
     const valor = Number(item.valor);
@@ -238,7 +311,7 @@ window.renderizarCarrinho = function () {
     const valorFormatado = valor.toFixed(2).replace('.', ',');
     const subtotal = subtotalNumero.toFixed(2).replace('.', ',');
 
-    produtoCarrinho.innerHTML += `
+    html += `
       <div class="item-carrinho${disponivel ? '' : ' item-carrinho-indisponivel'}">
         ${disponivel ? '' : '<div class="overlay-indisponivel-carrinho"><span>Indisponível</span></div>'}
         <div class="item-carrinho-img">
@@ -248,26 +321,44 @@ window.renderizarCarrinho = function () {
           <h3>${escapeHtml(item.nome)}</h3>
           <p>R$ ${valorFormatado}</p>
           <div class="controle-qtd">
-            <button onclick="diminuirQuantidade('${item.id}')"${disponivel ? '' : ' disabled'}>-</button>
-            <span>${item.quantidade}</span>
-            <button onclick="aumentarQuantidade('${item.id}')"${disponivel ? '' : ' disabled'}>+</button>
+            ${botaoDoItem('diminuir', item, '-', !disponivel)}
+            <span>${escapeHtml(String(item.quantidade))}</span>
+            ${botaoDoItem('aumentar', item, '+', !disponivel)}
           </div>
           <p>Subtotal: R$ ${subtotal}</p>
-          <button onclick="removerDoCarrinho('${item.id}')">
-            <img class="removerImg" src="/site/imgs/icones/lixo.png">
-          </button>
+          ${botaoDoItem('remover', item, '<img class="removerImg" src="/site/imgs/icones/lixo.png" alt="Remover">', false)}
         </div>
       </div>
     `;
   });
 
+  produtoCarrinho.innerHTML = html;
   totalCarrinho.textContent = 'R$ ' + totalGeral.toFixed(2).replace('.', ',');
 };
+
+var ACOES_CARRINHO = {
+  aumentar: function (id, tipo) { window.aumentarQuantidade(id, tipo); },
+  diminuir: function (id, tipo) { window.diminuirQuantidade(id, tipo); },
+  remover: function (id, tipo) { window.removerDoCarrinho(id, tipo); }
+};
+
+/* um ouvinte só na lista do carrinho (o HTML dela é refeito a cada mudança) */
+function ouvirBotoesDoCarrinho() {
+  var lista = document.getElementById('produtoCarrinho');
+  if (!lista || lista.dataset.botoesCarrinho) return;
+  lista.dataset.botoesCarrinho = '1';
+  lista.addEventListener('click', function (e) {
+    var botao = e.target && e.target.closest ? e.target.closest('button[data-acao-carrinho]') : null;
+    if (!botao || botao.disabled || !lista.contains(botao)) return;
+    var acao = ACOES_CARRINHO[botao.getAttribute('data-acao-carrinho')];
+    if (acao) acao(botao.getAttribute('data-id'), botao.getAttribute('data-tipo'));
+  });
+}
 
 window.atualizarBadgeCarrinho = function () {
   const badge = document.getElementById('badgeCarrinho');
   if (!badge) return;
-  const carrinho = JSON.parse(localStorage.getItem('carrinho')) || [];
+  const carrinho = lerCarrinho();
   let totalItens = 0;
 
   if (carrinho.length === 0) {
@@ -286,23 +377,7 @@ window.adicionarAoCarrinhoDetalhe = function () {
 
   const qtd = Number(document.getElementById('qtdSelecionada').textContent);
 
-  let carrinho = JSON.parse(localStorage.getItem('carrinho')) || [];
-  const existente = carrinho.find(item => item.id == produto.id);
-
-  if (existente) {
-    existente.quantidade += qtd;
-  } else {
-    carrinho.push({
-      id: produto.id,
-      nome: produto.nome,
-      valor: produto.valor,
-      img: produto.img,
-      quantidade: qtd,
-      tipo: produto.tipo || 'produto'
-    });
-  }
-
-  window.salvarCarrinho(carrinho);
+  somarAoCarrinho(produto, qtd);
   window.renderizarCarrinho();
   window.atualizarBadgeCarrinho();
   rastrearAdicaoAoCarrinho(produto, qtd);
@@ -321,6 +396,7 @@ window.adicionarAoCarrinhoDetalhe = function () {
 
 /* ── Inicialização ── */
 document.addEventListener('DOMContentLoaded', function () {
+  ouvirBotoesDoCarrinho();
   renderizarCarrinho();
   atualizarBadgeCarrinho();
   carregarDisponibilidade(function () { renderizarCarrinho(); });

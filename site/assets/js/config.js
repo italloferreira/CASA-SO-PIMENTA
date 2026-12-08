@@ -231,8 +231,114 @@ var API_BASE_URL = (function () {
   }
 })();
 
-function imgUrl(path) {
+/* ===== Endereços das páginas de produto e de kit =====
+   Endereço amigável: /produto/<slug> e /kit/<slug>. Na Vercel (produção e previews *.vercel.app), os
+   rewrites do vercel.json servem neles as páginas de detalhe, que leem o slug do caminho.
+   O endereço antigo (/site/pages/produtos/detalhe/index.html?id=<id>, idem kits) continua funcionando
+   e é o usado:
+   - fora da Vercel (API local servindo /site, Live Server, túnel), que não tem os rewrites;
+   - quando o slug não é "limpo" (maiúsculas, acentos, espaços... digitados à mão no admin) ou é só números.
+   A regra do slug é a mesma da API (server/src/utils/enderecosSite.js, que monta o sitemap e o feed do
+   Google); site/test/verify-urls-amigaveis.test.js confere que as duas batem. */
+window.ROTAS_AMIGAVEIS = (function () {
+  var host = String((window.location && window.location.hostname) || '').toLowerCase().replace(/\.$/, '');
+  return window.AMBIENTE === 'producao' || /\.vercel\.app$/.test(host);
+})();
+
+var SLUG_AMIGAVEL = /^(?!\d+$)[a-z0-9]+(?:-[a-z0-9]+)*$/;
+
+/* tipo: 'produto' ou 'kit'; item: { id, slug }; amigavel = false força o endereço antigo (por id) */
+function caminhoDetalhe(tipo, item, amigavel) {
+  var slug = item && typeof item.slug === 'string' ? item.slug : '';
+  if (amigavel !== false && slug.length <= 200 && SLUG_AMIGAVEL.test(slug)) {
+    return (tipo === 'kit' ? '/kit/' : '/produto/') + slug;
+  }
+  return (tipo === 'kit' ? '/site/pages/kits/detalhe/index.html' : '/site/pages/produtos/detalhe/index.html') +
+    '?id=' + encodeURIComponent(item && item.id != null ? item.id : '');
+}
+
+/* link para o detalhe, conforme o lugar onde o site está aberto (veja ROTAS_AMIGAVEIS) */
+function linkProduto(produto) {
+  return caminhoDetalhe('produto', produto, window.ROTAS_AMIGAVEIS);
+}
+
+function linkKit(kit) {
+  return caminhoDetalhe('kit', kit, window.ROTAS_AMIGAVEIS);
+}
+
+/* ===== Fotos no tamanho de cada lugar (Cloudinary) =====
+   As fotos de produtos, kits e banners ficam no Cloudinary (https://res.cloudinary.com/<conta>/image/upload/...).
+   Em vez da foto original (até 2 MB), o site pede a largura de cada lugar:
+   f_auto (WebP/AVIF quando o navegador aceita), q_auto (qualidade automática) e c_limit,w_<largura>
+   (reduz até essa largura e nunca aumenta uma foto menor). Com srcset/sizes o navegador escolhe a largura
+   pelo tamanho na tela e pela densidade de pixels. Qualquer outra URL (imagens do próprio site, uploads
+   locais da API, imagens de teste) fica exatamente como está. */
+var TAMANHOS_FOTO = {
+  // card das listas (home, categorias, marcas, kits): até 4 colunas no computador, 80% da tela no celular
+  card: { larguras: [200, 300, 400, 600, 800], padrao: 400, sizes: '(max-width: 1000px) 80vw, 25vw' },
+  // foto grande do detalhe: moldura de até 480px no computador, 90% da tela no celular
+  detalhe: { larguras: [480, 720, 960, 1200], padrao: 960, sizes: '(max-width: 900px) 90vw, 480px' },
+  // miniaturas da galeria do detalhe (64px)
+  miniatura: { larguras: [160], padrao: 160 },
+  // cards de semelhantes: 4 colunas de até ~260px no computador, ~40% da tela no celular
+  semelhante: { larguras: [200, 300, 400, 600], padrao: 300, sizes: '(max-width: 900px) 40vw, 260px' },
+  // foto que vai para o carrinho (80px no carrinho, 40px no resumo do checkout)
+  carrinho: { larguras: [200], padrao: 200 },
+  // banners da home: 90% da largura da tela
+  banner: { larguras: [640, 960, 1280, 1600, 1920], padrao: 1280, sizes: '90vw' }
+};
+
+var CLOUDINARY_UPLOAD = /^(https?:\/\/res\.cloudinary\.com\/[^\/?#]+\/image\/upload\/)([^?#]+)([?#].*)?$/;
+var CLOUDINARY_PARTE_TRANSFORMACAO = /^[a-z]{1,3}_[^,\/]+(?:,[a-z]{1,3}_[^,\/]+)*$/;
+var CLOUDINARY_NOSSA_TRANSFORMACAO = /^f_auto,q_auto,c_limit,w_\d+$/;
+
+/* URL do Cloudinary pedindo a largura informada; outra URL volta igual.
+   Formato: .../image/upload/[transformações/][v<versão>/]<pasta>/<arquivo>. Transformações que já vierem
+   na URL continuam valendo e a nossa entra depois delas (a nossa, se já estiver lá, só troca a largura). */
+function fotoCloudinary(url, largura) {
+  var m = CLOUDINARY_UPLOAD.exec(String(url || ''));
+  if (!m) return url;
+  var partes = m[2].split('/');
+  var i = 0;
+  var versao = -1;
+  for (var j = 0; j < partes.length - 1; j++) {
+    if (/^v\d+$/.test(partes[j])) { versao = j; break; }
+  }
+  if (versao >= 0) i = versao; // antes da versão só há transformações
+  else while (i < partes.length - 1 && CLOUDINARY_PARTE_TRANSFORMACAO.test(partes[i])) i++;
+  var nossa = 'f_auto,q_auto,c_limit,w_' + largura;
+  if (i > 0 && CLOUDINARY_NOSSA_TRANSFORMACAO.test(partes[i - 1])) partes[i - 1] = nossa;
+  else partes.splice(i, 0, nossa);
+  return m[1] + partes.join('/') + (m[3] || '');
+}
+
+/* lugar (opcional): uma chave de TAMANHOS_FOTO; sem ele, a foto original */
+function imgUrl(path, lugar) {
   if (!path) return '/site/imgs/logo.png';
-  if (path.startsWith('http')) return path;
+  path = String(path);
+  if (path.startsWith('http')) {
+    var tamanho = lugar && TAMANHOS_FOTO[lugar];
+    return tamanho ? fotoCloudinary(path, tamanho.padrao) : path;
+  }
   return (window.API_BASE_URL || 'http://localhost:3333') + path;
+}
+
+/* srcset do lugar ('' quando a foto não é do Cloudinary ou o lugar tem uma largura só) */
+function imgSrcset(path, lugar) {
+  var tamanho = TAMANHOS_FOTO[lugar];
+  if (!path || !tamanho || tamanho.larguras.length < 2 || !CLOUDINARY_UPLOAD.test(String(path))) return '';
+  return tamanho.larguras.map(function (largura) {
+    return fotoCloudinary(String(path), largura) + ' ' + largura + 'w';
+  }).join(', ');
+}
+
+/* atributos src (e srcset/sizes, se houver) de um <img>, já escapados: '<img' + imgAtributos(url, 'card') + ' alt="...">' */
+function imgAtributos(path, lugar) {
+  var srcset = imgSrcset(path, lugar);
+  return ' src="' + escAtributoFoto(imgUrl(path, lugar)) + '"' +
+    (srcset ? ' srcset="' + escAtributoFoto(srcset) + '" sizes="' + TAMANHOS_FOTO[lugar].sizes + '"' : '');
+}
+
+function escAtributoFoto(texto) {
+  return String(texto).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 }

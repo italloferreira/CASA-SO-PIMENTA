@@ -30,8 +30,23 @@ test('feed tem produtos e kits com os campos obrigatórios do Google', async () 
     assert.match(i.price, /^\d+\.\d{2} BRL$/);
     assert.match(i.availability, /^(in_stock|out_of_stock)$/);
     assert.match(i.image_link, /^https?:\/\//);
-    assert.ok(i.link.startsWith('https://www.casasopimenta.com.br/site/pages/'), i.link);
+    assert.match(i.link, /^https:\/\/www\.casasopimenta\.com\.br\/(produto|kit)\/[a-z0-9-]+$/, i.link);
   }
+});
+
+test('link de cada item é o endereço amigável do produto/kit; o id (P-/KIT-) não muda', async () => {
+  const itens = await getItens();
+  const produtos = (await (await fetch(API_BASE + '/api/products?limit=1000')).json()).products;
+  const kits = await (await fetch(API_BASE + '/api/kits?active=true')).json();
+  for (const p of produtos) {
+    const item = itens.find(i => i.id === 'P-' + p.id);
+    if (item) assert.equal(item.link, 'https://www.casasopimenta.com.br/produto/' + p.slug);
+  }
+  for (const k of kits) {
+    const item = itens.find(i => i.id === 'KIT-' + k.id);
+    if (item) assert.equal(item.link, 'https://www.casasopimenta.com.br/kit/' + k.slug);
+  }
+  assert.ok(itens.some(i => /^KIT-\d+$/.test(i.id)) && itens.every(i => /^(P|KIT)-\d+$/.test(i.id)));
 });
 
 test('feed não repete ids', async () => {

@@ -24,10 +24,18 @@ function urlAbsoluta(url) {
   return (url.startsWith('/site/') ? SITE_URL : (window.API_BASE_URL || SITE_URL)) + url;
 }
 
-/* item: { tipo: 'produto' | 'kit', id, nome, descricao, preco, estoque, imagens[], categoria } */
-window.aplicarSeoItem = function (item) {
+/* endereço oficial (canonical) do produto/kit: o amigável (/produto/<slug>, /kit/<slug>) sempre que o slug
+   permitir, mesmo quem chegou pelo endereço antigo ?id= (que continua funcionando); é o mesmo do sitemap e do
+   feed do Google. A regra mora em caminhoDetalhe() (config.js). */
+function caminhoCanonico(item) {
+  if (typeof window.caminhoDetalhe === 'function') return window.caminhoDetalhe(item.tipo, item, true);
   var caminho = item.tipo === 'kit' ? '/site/pages/kits/detalhe/index.html' : '/site/pages/produtos/detalhe/index.html';
-  var url = SITE_URL + caminho + '?id=' + encodeURIComponent(item.id);
+  return caminho + '?id=' + encodeURIComponent(item.id);
+}
+
+/* item: { tipo: 'produto' | 'kit', id, slug, nome, descricao, preco, estoque, imagens[], categoria } */
+window.aplicarSeoItem = function (item) {
+  var url = SITE_URL + caminhoCanonico(item);
   var titulo = item.nome + ' | Casa Só Pimenta';
   var descricao = resumo(item.descricao, 155) ||
     resumo(item.nome + (item.categoria ? ' (' + item.categoria + ')' : '') + '. Compre online na Casa Só Pimenta, loja do Mercado Central de BH desde 2005.', 155);

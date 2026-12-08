@@ -73,9 +73,11 @@ export function pontuarSemelhanca(base, candidato) {
   return { pontos, relevante: mesmaCategoria || similaridadeNome > 0 || mesmaMarca };
 }
 
+// slug: o card leva ao endereço amigável do item (/produto/<slug>, /kit/<slug>)
 function campoCard(p) {
   return {
     id: p.id,
+    slug: p.slug,
     name: p.name,
     price: p.price,
     compare_price: p.compare_price,
@@ -124,6 +126,7 @@ function kitParaPontuar(kit) {
 function campoCardKit(k) {
   return {
     id: k.id,
+    slug: k.slug,
     name: k.name,
     price: k.price,
     image_url: k.image_url,

@@ -27,6 +27,13 @@ export async function getUserProfile() {
   }
 }
 
+/* Sessão vencida ou revogada (a API responde 401, com session_expired): os dados guardados neste
+   navegador não valem mais. Limpa a sessão local e leva ao login, em vez de mostrar dados antigos. */
+function irParaLogin() {
+  try { localStorage.removeItem('csp_admin_user'); } catch (e) { /* sem localStorage */ }
+  window.location.href = '/site/pages/login/index.html';
+}
+
 function formatarCEP(valor) {
   return valor.replace(/\D/g, '').slice(0, 8).replace(/(\d{5})(\d)/, '$1-$2');
 }
@@ -128,7 +135,13 @@ document.addEventListener('DOMContentLoaded', function () {
     headers: getAuthHeaders(),
     credentials: 'include'
   })
-    .then(function (r) { return r.json(); })
+    .then(function (r) {
+      if (r.status === 401) {
+        irParaLogin();
+        return null;
+      }
+      return r.json();
+    })
     .then(function (perfil) {
       if (!perfil || perfil.message) return;
 
@@ -179,7 +192,13 @@ document.addEventListener('DOMContentLoaded', function () {
         state: estado
       })
     })
-      .then(function (r) { return r.json(); })
+      .then(function (r) {
+        if (r.status === 401) {
+          irParaLogin();
+          throw new Error('Sessão encerrada.');
+        }
+        return r.json();
+      })
       .then(function (data) {
         if (data.message === 'Perfil atualizado com sucesso.') {
           localStorage.setItem('csp_admin_user', JSON.stringify(data.user));
@@ -206,4 +225,170 @@ document.addEventListener('DOMContentLoaded', function () {
     localStorage.removeItem('csp_admin_user');
     window.location.href = '/site/pages/index.html';
   });
+
+  iniciarPrivacidade();
 });
+
+/* ===== Seus dados e privacidade (LGPD) =====
+   Baixar meus dados: GET /api/users/me/dados (arquivo JSON com cadastro, pedidos e carrinho).
+   Excluir minha conta: DELETE /api/users/me, confirmando com a senha ou, para quem entra com o Google
+   e não tem senha, digitando EXCLUIR. A API decide o que vale para cada conta. */
+function mostrarMensagem(el, texto, tipo) {
+  if (!el) return;
+  el.textContent = texto || '';
+  el.className = 'msg-privacidade' + (tipo ? ' ' + tipo : '');
+}
+
+function iniciarPrivacidade() {
+  var btnBaixar = document.getElementById('btnBaixarDados');
+  var msgBaixar = document.getElementById('msgBaixarDados');
+  var btnAbrir = document.getElementById('btnAbrirExcluir');
+  var painel = document.getElementById('painelExcluir');
+  var rotulo = document.getElementById('rotuloConfirmacao');
+  var campo = document.getElementById('confirmacaoExcluir');
+  var btnModo = document.getElementById('btnModoGoogle');
+  var btnConfirmar = document.getElementById('btnConfirmarExcluir');
+  var btnCancelar = document.getElementById('btnCancelarExcluir');
+  var msgExcluir = document.getElementById('msgExcluir');
+  if (!btnBaixar || !btnAbrir || !painel || !campo || !btnConfirmar) return;
+
+  var modoTexto = false; // true: confirma digitando EXCLUIR (conta do login com Google)
+
+  btnBaixar.addEventListener('click', function () {
+    btnBaixar.disabled = true;
+    btnBaixar.textContent = 'Preparando o arquivo...';
+    mostrarMensagem(msgBaixar, '');
+
+    fetch(API_BASE + '/api/users/me/dados', {
+      headers: getAuthHeaders(),
+      credentials: 'include',
+      cache: 'no-store'
+    })
+      .then(function (r) {
+        if (r.status === 401) {
+          irParaLogin();
+          throw new Error('');
+        }
+        if (!r.ok) {
+          return r.json().catch(function () { return {}; }).then(function (d) {
+            throw new Error(d.message || 'Não foi possível gerar o arquivo agora. Tente novamente.');
+          });
+        }
+        return r.text();
+      })
+      .then(function (texto) {
+        var nome = 'meus-dados-casa-so-pimenta-' + new Date().toISOString().slice(0, 10) + '.json';
+        var url = URL.createObjectURL(new Blob([texto], { type: 'application/json' }));
+        var link = document.createElement('a');
+        link.href = url;
+        link.download = nome;
+        document.body.appendChild(link);
+        link.click();
+        link.remove();
+        setTimeout(function () { URL.revokeObjectURL(url); }, 10000);
+        mostrarMensagem(msgBaixar, 'Pronto! O arquivo ' + nome + ' foi baixado.', 'ok');
+      })
+      .catch(function (erro) {
+        if (erro && erro.message) mostrarMensagem(msgBaixar, erro.message, 'erro');
+      })
+      .finally(function () {
+        btnBaixar.disabled = false;
+        btnBaixar.textContent = 'Baixar meus dados';
+      });
+  });
+
+  function definirModo(texto) {
+    modoTexto = texto;
+    campo.value = '';
+    campo.type = texto ? 'text' : 'password';
+    campo.autocomplete = texto ? 'off' : 'current-password';
+    rotulo.textContent = texto ? 'Para confirmar, digite EXCLUIR' : 'Para confirmar, digite a sua senha';
+    btnModo.textContent = texto ? 'Tenho senha: confirmar com a senha' : 'Entro com o Google e não tenho senha';
+  }
+
+  function fecharPainel() {
+    painel.hidden = true;
+    btnAbrir.setAttribute('aria-expanded', 'false');
+    definirModo(false);
+    mostrarMensagem(msgExcluir, '');
+  }
+
+  btnAbrir.addEventListener('click', function () {
+    if (!painel.hidden) return fecharPainel();
+    painel.hidden = false;
+    btnAbrir.setAttribute('aria-expanded', 'true');
+    campo.focus();
+  });
+
+  btnModo.addEventListener('click', function () {
+    definirModo(!modoTexto);
+    mostrarMensagem(msgExcluir, '');
+    campo.focus();
+  });
+
+  btnCancelar.addEventListener('click', function () {
+    fecharPainel();
+    btnAbrir.focus();
+  });
+
+  campo.addEventListener('keydown', function (e) {
+    if (e.key === 'Enter') btnConfirmar.click();
+  });
+
+  btnConfirmar.addEventListener('click', function () {
+    var valor = campo.value;
+    if (modoTexto && valor.trim().toUpperCase() !== 'EXCLUIR') {
+      mostrarMensagem(msgExcluir, 'Digite EXCLUIR para confirmar.', 'erro');
+      campo.focus();
+      return;
+    }
+    if (!modoTexto && !valor) {
+      mostrarMensagem(msgExcluir, 'Digite a sua senha para confirmar.', 'erro');
+      campo.focus();
+      return;
+    }
+
+    btnConfirmar.disabled = true;
+    btnConfirmar.textContent = 'Excluindo...';
+    mostrarMensagem(msgExcluir, '');
+
+    fetch(API_BASE + '/api/users/me', {
+      method: 'DELETE',
+      headers: getAuthHeaders(),
+      credentials: 'include',
+      body: JSON.stringify(modoTexto ? { confirmacao: valor } : { senha: valor })
+    })
+      .then(function (r) {
+        return r.json().catch(function () { return {}; }).then(function (d) { return { status: r.status, dados: d }; });
+      })
+      .then(function (resp) {
+        var d = resp.dados || {};
+        if (resp.status === 200) return contaExcluida();
+        if (resp.status === 401) return irParaLogin();
+        if (d.code === 'senha_obrigatoria') definirModo(false);
+        mostrarMensagem(msgExcluir, d.message || 'Não foi possível excluir a conta agora. Tente novamente.', 'erro');
+        campo.focus();
+      })
+      .catch(function () {
+        mostrarMensagem(msgExcluir, 'Não foi possível falar com a loja agora. Verifique a internet e tente novamente.', 'erro');
+      })
+      .finally(function () {
+        btnConfirmar.disabled = false;
+        btnConfirmar.textContent = 'Excluir minha conta';
+      });
+  });
+
+  function contaExcluida() {
+    // o cookie já foi apagado pela API; o logout garante o mesmo com a configuração de cookie dela
+    fetch(API_BASE + '/api/auth/logout', { method: 'POST', credentials: 'include' }).catch(function () {});
+    try {
+      localStorage.removeItem('csp_admin_user');
+      localStorage.removeItem('carrinho');
+    } catch (e) { /* sem localStorage */ }
+    painel.innerHTML = '<h3>Conta excluída</h3><p>Sua conta foi excluída. Obrigado por ter comprado com a gente. ' +
+      'Você vai voltar para a página inicial em instantes.</p>';
+    btnAbrir.hidden = true;
+    btnBaixar.hidden = true;
+    setTimeout(function () { window.location.href = '/site/pages/index.html'; }, 3500);
+  }
+}

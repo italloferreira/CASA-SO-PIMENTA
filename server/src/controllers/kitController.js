@@ -1,5 +1,6 @@
 import { pool } from '../database/connection.js';
 import { rankearKitsSemelhantes } from '../utils/similarity.js';
+import { idOuSlug } from '../utils/idOuSlug.js';
 
 export async function listKits(req, res) {
   const { active } = req.query;
@@ -34,12 +35,17 @@ export async function listKits(req, res) {
   res.json(result.rows);
 }
 
+// GET /api/kits/:id — :id pode ser o id ou o slug (página /kit/<slug> do site)
 export async function getKitById(req, res) {
-  const { id } = req.params;
+  const chave = idOuSlug(req.params.id);
+
+  if (!chave) {
+    return res.status(400).json({ message: 'Kit inválido.' });
+  }
 
   const kitResult = await pool.query(`
-    SELECT * FROM kits WHERE id = $1
-  `, [id]);
+    SELECT * FROM kits WHERE ${chave.campo} = $1
+  `, [chave.valor]);
 
   const kit = kitResult.rows[0];
 
@@ -53,7 +59,7 @@ export async function getKitById(req, res) {
     SELECT * FROM kit_items
     WHERE kit_id = $1
     ORDER BY position ASC
-  `, [id]);
+  `, [kit.id]);
 
   res.json({
     ...kit,
@@ -62,21 +68,21 @@ export async function getKitById(req, res) {
 }
 
 // GET /api/kits/:id/similar?limit=8 — mesmas garantias de /api/products/:id/similar:
-// só kits ativos e em estoque, nunca o próprio kit, kit esgotado também recebe sugestões
+// só kits ativos e em estoque, nunca o próprio kit, kit esgotado também recebe sugestões.
+// :id pode ser o id ou o slug do kit
 export async function getSimilarKits(req, res) {
   try {
-    const { id } = req.params;
+    const chave = idOuSlug(req.params.id);
 
-    // até 9 dígitos: cabe no INTEGER do Postgres
-    if (!/^\d{1,9}$/.test(id)) {
+    if (!chave) {
       return res.status(400).json({ message: 'ID de kit inválido.' });
     }
 
     const limite = Math.min(Math.max(parseInt(req.query.limit) || 8, 1), 12);
 
     const baseResult = await pool.query(`
-      SELECT id, name, price FROM kits WHERE id = $1
-    `, [id]);
+      SELECT id, name, price FROM kits WHERE ${chave.campo} = $1
+    `, [chave.valor]);
 
     const base = baseResult.rows[0];
 
@@ -85,16 +91,43 @@ export async function getSimilarKits(req, res) {
     }
 
     const candidatos = await pool.query(`
-      SELECT id, name, price, image_url, stock, is_active
+      SELECT id, slug, name, price, image_url, stock, is_active
       FROM kits
       WHERE is_active = 1 AND stock = true AND id <> $1
-    `, [id]);
+    `, [base.id]);
 
     res.json({ kits: rankearKitsSemelhantes(base, candidatos.rows, limite) });
   } catch (err) {
     console.error('Erro ao buscar kits semelhantes:', err);
     res.status(500).json({ message: 'Erro ao buscar kits semelhantes.' });
   }
+}
+
+// "Kit Churrasco Completo" -> "kit-churrasco-completo" (minúsculas, sem acentos, só letras, números e hífens).
+// Slug só de dígitos seria lido como id pela API: ganha o prefixo "kit-".
+export function slugDoNome(nome) {
+  const slug = String(nome || '')
+    .toLowerCase()
+    .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/(^-+|-+$)/g, '')
+    .slice(0, 80)
+    .replace(/-+$/, '');
+  if (!slug) return 'kit';
+  return /^\d+$/.test(slug) ? 'kit-' + slug : slug;
+}
+
+// primeiro slug livre entre "base", "base-2", "base-3"...
+async function slugLivreDeKit(base) {
+  const existentes = await pool.query(
+    'SELECT slug FROM kits WHERE slug = $1 OR slug LIKE $2',
+    [base, base + '-%']
+  );
+  const usados = new Set(existentes.rows.map(function (r) { return r.slug; }));
+  if (!usados.has(base)) return base;
+  let n = 2;
+  while (usados.has(base + '-' + n)) n++;
+  return base + '-' + n;
 }
 
 export async function createKit(req, res) {
@@ -116,28 +149,39 @@ export async function createKit(req, res) {
     });
   }
 
-  const finalSlug = slug || name
-    .toLowerCase()
-    .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
-    .replace(/[^a-z0-9]+/g, '-')
-    .replace(/(^-|-$)/g, '') + '-' + Date.now();
-
   const finalActive = active !== undefined ? active : (is_active !== undefined ? is_active : true);
 
-  const result = await pool.query(`
-    INSERT INTO kits (name, slug, description, price, stock, image_url, is_active, is_featured)
-    VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
-    RETURNING id
-  `, [
-    name,
-    finalSlug,
-    description || null,
-    Number(price),
-    stock === true || stock === 1 || stock === '1' || stock === 'true',
-    image_url || null,
-    finalActive ? 1 : 0,
-    is_featured ? 1 : 0
-  ]);
+  function inserir(slugFinal) {
+    return pool.query(`
+      INSERT INTO kits (name, slug, description, price, stock, image_url, is_active, is_featured)
+      VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+      RETURNING id
+    `, [
+      name,
+      slugFinal,
+      description || null,
+      Number(price),
+      stock === true || stock === 1 || stock === '1' || stock === 'true',
+      image_url || null,
+      finalActive ? 1 : 0,
+      is_featured ? 1 : 0
+    ]);
+  }
+
+  let result;
+  if (slug) {
+    result = await inserir(slug);
+  } else {
+    // sem slug informado, vem do nome (endereço /kit/<slug> do site)
+    const slugGerado = await slugLivreDeKit(slugDoNome(name));
+    try {
+      result = await inserir(slugGerado);
+    } catch (err) {
+      // outro kit com o mesmo nome criado ao mesmo tempo: o horário desempata
+      if (err.code !== '23505') throw err;
+      result = await inserir(slugGerado + '-' + Date.now());
+    }
+  }
 
   res.status(201).json({
     id: result.rows[0].id,

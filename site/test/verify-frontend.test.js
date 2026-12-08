@@ -13,7 +13,8 @@ function readUtf(p) { return fs.readFileSync(p, 'utf8'); }
 test('FASE 4: produtos.js usa loading="lazy" nas imagens dos cards', () => {
   const src = readUtf(path.join(SITE_DIR, 'assets/js/produtos.js'));
   const matches = src.match(/<img[^>]+>/g) || [];
-  const imgs = matches.filter((m) => m.includes('src="') && /cartao|produto/.test(m.toLowerCase()));
+  // a foto do card vem de imgAtributos() (src/srcset do config.js) ou, nas versões antigas, de src="..."
+  const imgs = matches.filter((m) => m.includes('imgAtributos(') || (m.includes('src="') && /cartao|produto/.test(m.toLowerCase())));
   assert.ok(imgs.length >= 1, 'deve gerar imagens de cards');
   const bad = imgs.filter((m) => !/loading="lazy"/.test(m));
   assert.equal(bad.length, 0, 'todas as imagens de produto devem ter loading="lazy"');

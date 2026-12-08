@@ -239,6 +239,39 @@
         </button>
       </div>
 
+      <!-- Card: seus dados (LGPD) -->
+      <section class="conta-card conta-privacidade" aria-labelledby="tituloPrivacidade">
+        <h2 id="tituloPrivacidade">Seus dados e privacidade</h2>
+        <p class="privacidade-texto">Pela Lei Geral de Proteção de Dados (LGPD), você pode baixar uma cópia dos seus dados ou excluir a sua conta. Saiba mais na <a href="/site/pages/privacidade/index.html">Política de Privacidade</a>.</p>
+
+        <button type="button" class="btn-secundario" id="btnBaixarDados">Baixar meus dados</button>
+        <p class="msg-privacidade" id="msgBaixarDados" role="status"></p>
+
+        <button type="button" class="btn-link-perigo" id="btnAbrirExcluir" aria-expanded="false" aria-controls="painelExcluir">Excluir minha conta</button>
+
+        <div class="painel-excluir" id="painelExcluir" hidden>
+          <h3>Excluir minha conta</h3>
+          <ul>
+            <li>Apagamos o seu cadastro: nome, e-mail, telefone, endereço, senha, o vínculo com o login do Google e o carrinho guardado.</li>
+            <li>Você sai da conta em todos os aparelhos e não consegue mais entrar com ela.</li>
+            <li>Os seus pedidos continuam guardados por 5 anos depois da compra, sem ligação com a conta, porque a lei obriga a loja a manter os dados das vendas (notas fiscais). Eles não servem para entrar no site.</li>
+            <li>Não dá para desfazer. Se quiser, baixe os seus dados antes.</li>
+          </ul>
+
+          <div class="campo-conta" id="campoConfirmacao">
+            <label for="confirmacaoExcluir" id="rotuloConfirmacao">Para confirmar, digite a sua senha</label>
+            <input type="password" id="confirmacaoExcluir" autocomplete="current-password">
+          </div>
+          <button type="button" class="btn-link" id="btnModoGoogle">Entro com o Google e não tenho senha</button>
+
+          <div class="painel-excluir-botoes">
+            <button type="button" class="btn-perigo" id="btnConfirmarExcluir">Excluir minha conta</button>
+            <button type="button" class="btn-secundario" id="btnCancelarExcluir">Cancelar</button>
+          </div>
+          <p class="msg-privacidade" id="msgExcluir" role="alert"></p>
+        </div>
+      </section>
+
     </div>
   </main>
 

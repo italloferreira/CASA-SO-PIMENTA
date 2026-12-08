@@ -4,6 +4,7 @@ import { readFileSync } from 'fs';
 import path from 'path';
 import vm from 'vm';
 import { fileURLToPath } from 'url';
+import { instalarLinksEFotos } from './helpers/config-links.js';
 
 /* Kits: detalhe do kit (mesma estrutura do produto, "Pacotes de 100g", kits semelhantes),
    imagens inteiras no detalhe, cards de kit na home e na página de kits.
@@ -100,6 +101,7 @@ function montarDetalhe({ arquivo = 'assets/js/detalhe-kit.js', pagina = 'pages/k
   };
   ctx.window = ctx;
   vm.createContext(ctx);
+  instalarLinksEFotos(ctx);
   vm.runInContext(ler(arquivo), ctx);
   onDomReady();
   return { api, ls, ctx, doc: ctx.document, kit: els['produto-detalhe'], secao: els['produtos-semelhantes'], lista: els.semelhantesLista, verTodos: els.semelhantesVerTodos, qtd: els.qtdSelecionada };
@@ -499,6 +501,7 @@ async function homeComKits(kits) {
   };
   ctx.window = ctx;
   vm.createContext(ctx);
+  instalarLinksEFotos(ctx);
   vm.runInContext(ler('assets/js/home.js'), ctx);
   onDomReady();
   api.pendente('/api/kits').responder(kits);
@@ -555,6 +558,7 @@ function montarListagem(categoria) {
   };
   ctx.window = ctx;
   vm.createContext(ctx);
+  instalarLinksEFotos(ctx);
   vm.runInContext(ler('assets/js/produtos.js'), ctx);
   onDomReady();
   return { api, section, digitar(v) { input.value = v; onInput.call(input); } };

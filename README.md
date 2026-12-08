@@ -69,7 +69,9 @@ Mais do que uma loja virtual, o projeto funciona como uma base completa para ven
 - [x] **Finalização de pedido** com cálculo automático de frete
 - [x] **Meios de pagamento** via **Mercado Pago (Pix/Checkout)**
 - [x] **Acompanhamento de pedidos** (histórico e detalhes)
-- [x] **Minha conta** (dados cadastrais e endereço)
+- [x] **Minha conta** (dados cadastrais e endereço), com **baixar meus dados** e **excluir minha conta** (LGPD)
+- [x] **Endereços amigáveis** `/produto/<slug>` e `/kit/<slug>` (o antigo `?id=` continua valendo)
+- [x] **Fotos no tamanho certo** de cada lugar, pedidas ao Cloudinary (WebP/AVIF, largura por tela)
 - [x] **Cupom de desconto** integrado ao checkout, valendo só nas formas de pagamento escolhidas para cada cupom (padrão: só Pix); cada cliente usa cada cupom uma única vez
 
 ### ⚙️ Área Administrativa
@@ -186,8 +188,10 @@ CASA-SO-PIMENTA-E-COMMERCE/
 
 - **Nunca commite o arquivo `.env`** — utilize sempre `.env.example` como modelo
 - **Senhas hasheadas** com `bcryptjs` (salt 10) antes do armazenamento
-- **JWT** com `JWT_SECRET` forte e único em produção
-- **Cookies** com `secure: true`, `SameSite` adequado e `HttpOnly` em produção
+- **JWT** com `JWT_SECRET` forte e único em produção; **trocar a senha derruba todos os logins anteriores** (veja [Recuperação de senha e sessões](#recuperação-de-senha-e-sessões))
+- **Link de "esqueci a senha"** guardado só como hash (SHA-256), vale 1 hora e uma vez só
+- **Cookies** com `secure: true`, `SameSite` adequado e `HttpOnly` em produção (atributos por variável: [API no subdomínio](#api-no-subdomínio-apicasasopimentacombr))
+- **SDK do Mercado Pago** em versão fixa (`3.6.2`), com o webhook validado pela assinatura (`MP_WEBHOOK_SECRET`)
 - **Rate limiting** aplicado em rotas sensíveis
 - **Helmet** habilitado (XSS, HSTS, CSP e outros)
 - **CORS** restrito por `ALLOWED_ORIGINS`
@@ -254,6 +258,20 @@ Sem dados pessoais: endereços sem `?...` e `#...`, sem IP, sem navegador, sem t
 
 Os testes (`site/test/verify-seguranca-vercel.test.js`) valem para as duas formas da CSP. A barra de comentários da Vercel (`vercel.live`) só existe nos previews e deixa de funcionar com a CSP bloqueante; a loja não é afetada.
 
+### Recuperação de senha e sessões
+
+- **Link de "esqueci a senha":** o token do link (64 caracteres) não fica no banco; `password_resets.token_hash` guarda só o SHA-256 dele, e a busca é pelo hash. Quem lê o banco não consegue montar um link válido. O link vale 1 hora e uma vez só (dois envios ao mesmo tempo trocam a senha uma vez); trocar a senha invalida também os outros links ainda abertos do mesmo cliente.
+- **Trocar a senha derruba as sessões antigas:** o token de login (JWT de 7 dias) leva a versão das sessões do cliente (`sv`); a troca de senha soma 1 em `users.session_version` e todo login anterior, em qualquer aparelho, passa a receber `401` com `session_expired` (o site volta para o login). Token emitido antes desta versão vale como versão 0: **ninguém é deslogado no deploy**.
+- **Desempenho:** a versão de cada cliente fica guardada na memória da API por 30 s (uma consulta pela chave primária por cliente ativo). Com mais de uma instância da API no Render, as outras percebem a troca de senha em até 30 s. Banco fora do ar com token na requisição: `503` (não desloga ninguém).
+- **No deploy desta mudança:** links de recuperação enviados **antes** do deploy deixam de funcionar (eram em texto puro e são apagados no boot; valiam só 1 hora): quem clicar vê "Token inválido ou expirado." e pede outro. O boot cria as colunas sozinho (`server/src/database/schema.js`); se falhar, o deploy falha e a versão anterior continua no ar.
+- **Ainda não coberto:** trocar `ADMIN_PASSWORD` no Render não derruba as sessões do admin (o seed só regrava a senha), e usuário "desativado" pelo admin continua entrando. Para derrubar todos os logins de alguém na hora: `UPDATE users SET session_version = session_version + 1 WHERE email = '...';`.
+
+### SDK do Mercado Pago
+
+Versão fixa no `server/package.json` (sem `^`): hoje `3.6.2`, que corrige um path traversal em `Payment.get` (a consulta de status também só aceita ids no formato que o sistema gera). Antes de atualizar de novo, leia o changelog: entre a 3.1 e a 3.6 mudaram o formato dos erros (`causes` no lugar de `cause`; tratado em `detalheErroMP`, em `server/src/services/mercadoPago.js`), o validador do webhook (não põe mais o `data.id` em minúsculas; o sistema põe, como manda a documentação) e o tempo/retentativas padrão (60 s × 4 tentativas; o sistema fixa 10 s × 2, para caber na trava de 2 minutos do pedido). Os testes `server/test/api-pagamento-sdk.test.js` usam o SDK instalado de verdade (com o `fetch` simulado) e falham se algum desses pontos mudar.
+
+Depois do deploy, confira no log do Render se não aparece `Webhook: assinatura inválida` quando um Pix for pago.
+
 ---
 
 ## 🧭 Ambientes (produção, teste e local)
@@ -284,6 +302,33 @@ No ambiente de teste aparece uma faixa discreta no topo. **Sem `API_TESTE_URL`**
    - fotos enviadas pelo admin de teste vão para o mesmo Cloudinary (pasta `casa-so-pimenta`), se usar as mesmas chaves.
 4. **Ligar no site:** em `site/assets/js/config.js`, preencha `var API_TESTE_URL = 'https://casa-so-pimenta-api-teste.onrender.com';` e coloque o mesmo endereço no `vercel.json`, na CSP, em `connect-src` e `img-src` (o teste confere).
 5. Pronto: os previews passam a usar a API de teste (a faixa diz "usando a API de teste") e a produção continua igual.
+
+---
+
+## 🔗 Endereços amigáveis de produto e kit
+
+- **Endereço:** `https://www.casasopimenta.com.br/produto/<slug>` e `/kit/<slug>` (o `slug` único de `products`/`kits`). No `vercel.json`, `rewrites` mostram neles as páginas de detalhe (o endereço não muda) e `redirects` tiram a barra do fim (`/produto/x/` → `/produto/x`, 308).
+- **O detalhe** (`detalhe.js`, `detalhe-kit.js`) lê o slug do caminho e continua aceitando o endereço antigo `.../detalhe/index.html?id=<id>`. A API responde pelos dois (`GET /api/products/:id` e `/api/kits/:id`, e os `/similar`); id ou slug fora do formato responde 400, inexistente 404 (a página mostra "não encontrado" e marca `noindex`).
+- **Quem usa o endereço novo:** todos os links do site (home, categorias, marcas, kits, semelhantes) via `linkProduto`/`linkKit` (`config.js`), o `canonical`/`og:url`/JSON-LD (`seo.js`), o `sitemap.xml` e o `link` do feed do Google Merchant (`seoController.js`). Os ids `P-<id>`/`KIT-<id>` do feed e dos pixels não mudaram. Quem chega pelo `?id=` vê a página normalmente, com o canonical apontando para o endereço novo.
+- **Regra do slug "limpo"** (igual no site e na API — `server/src/utils/enderecosSite.js` e `caminhoDetalhe` no `config.js`, conferidas por teste): minúsculas, números e hífens, sem ser só números, até 200 caracteres. Slug fora disso (digitado à mão no admin) continua no endereço `?id=` em todo lugar.
+- **Onde vale:** produção e previews `*.vercel.app` (têm os rewrites). Fora da Vercel (API local servindo `/site`, Live Server, túnel) os links continuam no `?id=`.
+- **Kits novos** criados sem slug ganham o slug do nome (`kit-churrasco`, `kit-churrasco-2`...). Kits antigos podem ter slug com o horário no fim (`kit-churrasco-1733412345678`): funcionam, só ficam mais longos.
+- **Atenção ao renomear produto no admin:** o campo Slug é refeito a partir do nome, e o endereço antigo deixa de abrir (o Google acha o novo pelo sitemap). Para manter o endereço, confira o campo Slug antes de salvar.
+- **Ordem de deploy:** site (Vercel) e API (Render) podem ir em qualquer ordem. Com a API antiga, o detalhe procura o slug na lista de produtos/kits e os semelhantes vêm pelo id. Só o sitemap e o feed da API nova apontam para `/produto/...`: se a Vercel for revertida para antes desta versão, reverta a API também.
+- **Teste:** `site/test/helpers/vercel-sim.js` é um simulador da Vercel (headers, redirects, arquivos e rewrites do `vercel.json`); `site/test/verify-urls-amigaveis.test.js` abre nele cada endereço do sitemap e do feed.
+
+### Fotos no tamanho certo (Cloudinary)
+
+`imgUrl(url, lugar)`, `imgSrcset` e `imgAtributos` (`config.js`) pedem ao Cloudinary `f_auto,q_auto,c_limit,w_<largura>` (WebP/AVIF conforme o navegador, qualidade automática, reduz até a largura e nunca aumenta) e montam `srcset`/`sizes` para o navegador escolher pela tela. Lugares (`TAMANHOS_FOTO`): `card` 200–800 px, `detalhe` 480–1200, `miniatura` 160, `semelhante` 200–600, `carrinho` 200 (a foto guardada no carrinho), `banner` 640–1920. URLs que não são `https://res.cloudinary.com/.../image/upload/...` (imagens do site, uploads locais, imagens de teste) ficam iguais; transformações que já estiverem na URL continuam valendo. A CSP já libera `res.cloudinary.com` em `img-src`. Medição com um Cloudinary simulado (fotos de exemplo de 77–84 KB e banner PNG de 2,3 MB): home de 5,2 MB para 0,3 MB no computador, página de categoria −78% (computador) e −42% (celular 3x), detalhe −80%/−52%; com fotos originais maiores a economia é maior.
+
+## 🔒 LGPD na "Minha conta"
+
+- **Baixar meus dados:** botão em "Seus dados e privacidade" gera `meus-dados-casa-so-pimenta-<data>.json` (`GET /api/users/me/dados`) com o cadastro, os pedidos da conta (com itens, endereço e CPF informado) e o carrinho guardado. Sem senha (hash), sem dados internos de pagamento.
+- **Excluir minha conta** (`DELETE /api/users/me`): confirma com a senha; conta criada ou ligada pelo login com Google (sem senha conhecida) confirma digitando `EXCLUIR` (conta só com senha não pode usar o `EXCLUIR`). Apaga o cadastro (`users`: nome, e-mail, telefone, endereço, senha, `google_id`), o carrinho e os pedidos de troca de senha (`ON DELETE CASCADE`) e as tentativas de login do e-mail; apaga o cookie de sessão. Com as sessões revogáveis, token de usuário que não existe mais deixa de valer. Limite: 10 tentativas por conta a cada 15 minutos.
+- **Os pedidos ficam** (nome, CPF, contato, endereço, itens, valores): obrigação fiscal de 5 anos (CTN arts. 173 e 195) e defesa do consumidor (CDC art. 27), como a LGPD permite (art. 16, I). Eles perdem o vínculo com a conta (`orders.user_id = NULL`): não aparecem em "Meus pedidos" e não servem para login. A regra de um uso por cupom continua valendo pelo CPF/e-mail/telefone dos pedidos.
+- **Não exclui:** administrador (fale com o responsável) e conta com pedido em andamento (pago e não entregue/retirado, ou com Pix/cartão que ainda pode ser pago) — a exclusão espera o pedido terminar.
+- **Sessão vencida ou revogada:** a "Minha conta" trata 401 como fim da sessão (limpa a sessão local e leva ao login).
+- A Política de Privacidade (seções 2, 8 e 9) explica esses direitos e prazos.
 
 ---
 
@@ -324,6 +369,8 @@ Edite o arquivo `.env` com suas credenciais. **Nunca compartilhe seu `.env`**.
 | `SENDGRID_API_KEY` | Envio de e-mails (ou configurar Nodemailer) |
 | `CLOUDINARY_*` | Upload de imagens em CDN |
 | `MELHOR_ENVIO_*` | Credenciais do Melhor Envio |
+| `PIX_VENCIDO_INTERVALO_MINUTOS` | Opcional. De quantos em quantos minutos a rotina do Pix vencido roda (1 a 60; padrão `5`). Ela também roda no boot |
+| `PIX_VENCIDO_ROTINA` | Opcional. `desligada` desliga a rotina do Pix vencido (ex.: num servidor só para testes) |
 
 ### 3️⃣ Instalar dependências
 
@@ -358,26 +405,41 @@ Frontend estático — abra `site/pages/index.html` diretamente ou sirva via Exp
 
 ## 🧪 Testes
 
-Utilizando o **Node.js Test Runner** (`node --test`).
+Utilizando o **Node.js Test Runner** (`node --test`), sem dependências extras. São dois grupos:
 
-### Frontend
-
-```bash
-npm run test:site
-```
-
-### Backend
+- **Site** (`site/test`): só precisam do Node.
+- **API** (`server/test`): precisam de um PostgreSQL com as tabelas, do **catálogo de teste** e da **API rodando** (o endereço dela vai em `API_TEST_URL`).
 
 ```bash
-cd server
-npm test
+npm run test:site                                  # só o site
+API_TEST_URL=http://localhost:3333 npm test        # site + API (com a API no ar)
 ```
 
-### Todos
+### Automático no GitHub (a cada push e pull request)
 
-```bash
-npm test   # site + server
-```
+O workflow [`.github/workflows/testes.yml`](.github/workflows/testes.yml) roda a suíte inteira em todo push (qualquer branch) e em todo pull request: sobe um PostgreSQL 16 descartável, instala as dependências da API, sobe a API com `RUN_MIGRATIONS=true`, carrega o catálogo de teste e roda `npm test`. Leva uns 2 minutos.
+
+- O resultado aparece na aba **Actions** do GitHub e como ✓/✗ ao lado de cada commit e no pull request. Se der ✗, abra a rodada: o passo que falhou mostra o teste quebrado e, logo abaixo, o log da API.
+- Não usa nenhum segredo e não fala com serviços de verdade: as chaves são geradas na hora, o Mercado Pago recebe credenciais falsas e os endereços de Mercado Pago, e-mail, Cloudinary, Melhor Envio, Google, Sentry e da própria loja ficam bloqueados na máquina do teste.
+- **Recomendado:** em **Settings → Branches → Add branch ruleset** (ou "Add rule") para a `main`, ligue "Require status checks to pass" e escolha **Suíte completa (site + API com Postgres 16)**. Assim nada entra na `main` com teste quebrado.
+- Custo: grátis em repositório público; em repositório privado, a conta gratuita do GitHub inclui 2.000 minutos de Actions por mês (cada rodada usa ~2).
+
+### No seu computador (os mesmos passos do GitHub)
+
+Precisa de um PostgreSQL **com SSL ligado**, porque a API sempre conecta com SSL (o Supabase exige). No Ubuntu/Debian já vem ligado; se aparecer "The server does not support SSL connections", veja como o passo "Ligar SSL no Postgres" do workflow faz.
+
+1. Crie um banco só para testes: `createdb casa_teste`
+2. No `server/.env`: `SUPABASE_DB_URL=postgresql://postgres:postgres@localhost:5432/casa_teste`, `RUN_MIGRATIONS=true`, `NODE_ENV=development`, um `JWT_SECRET` qualquer, `ADMIN_EMAIL`/`ADMIN_PASSWORD` e `MP_ACCESS_TOKEN_TEST`/`MP_PUBLIC_KEY_TEST` (de teste ou inventados)
+3. Suba a API (ela cria as tabelas, as categorias e o admin): `cd server && npm ci && npm start`
+4. Em outro terminal, na raiz do projeto, carregue o catálogo de teste. **Ele apaga pedidos, carrinhos, produtos, kits e cupons do banco indicado: nunca aponte para o Supabase.**
+   ```bash
+   psql "postgresql://postgres:postgres@localhost:5432/casa_teste" -v ON_ERROR_STOP=1 \
+     -c "SET casa.catalogo_teste = 'sim'" -f server/test/fixtures/catalogo-teste.sql
+   ```
+   Sem o `SET casa.catalogo_teste = 'sim'` o script para antes de apagar qualquer coisa.
+5. Rode tudo: `API_TEST_URL=http://localhost:3333 npm test`
+
+O catálogo de teste (`server/test/fixtures/catalogo-teste.sql`) tem 62 produtos, 5 kits e 3 cupons. As imagens são só endereços (os testes não as baixam; o padrão é um servidor local de imagens em `http://localhost:4000/`, troque com `-c "SET casa.catalogo_imagens = 'https://.../'"`). É SQL de propósito: o `node --test` executa qualquer `.js` que estiver dentro de `test/`.
 
 ---
 
@@ -400,10 +462,13 @@ Detalhes do schema: `server/src/database/schema.js`
 | POST | `/api/auth/forgot-password` | Recuperação de senha | Público |
 | POST | `/api/auth/reset-password` | Redefinir senha | Público |
 | GET | `/api/products` | Listar produtos | Público |
-| GET | `/api/products/:slug` | Detalhes do produto | Público |
-| GET | `/api/products/:id/similar?limit=8` | Produtos semelhantes (máx. 12) | Público |
+| GET | `/api/products/:id` | Detalhes do produto (`:id` = id ou slug) | Público |
+| GET | `/api/products/:id/similar?limit=8` | Produtos semelhantes (máx. 12; id ou slug) | Público |
 | GET | `/api/kits` | Listar kits | Público |
-| GET | `/api/kits/:id/similar?limit=8` | Kits semelhantes (máx. 12) | Público |
+| GET | `/api/kits/:id` | Detalhes do kit (id ou slug) | Público |
+| GET | `/api/kits/:id/similar?limit=8` | Kits semelhantes (máx. 12; id ou slug) | Público |
+| GET | `/api/users/me/dados` | Baixar meus dados (JSON: cadastro, pedidos, carrinho) | Usuário |
+| DELETE | `/api/users/me` | Excluir minha conta (`{ senha }` ou, conta do Google, `{ confirmacao: "EXCLUIR" }`) | Usuário |
 | GET | `/api/categories` | Listar categorias | Público |
 | GET/POST/PUT/DELETE | `/api/cart` | Carrinho | Opcional |
 | POST | `/api/coupons/validate` | Validar cupom (devolve `allowed_payment_methods`; com `payment_method`, confere também a forma) | Usuário |
@@ -440,12 +505,138 @@ Detalhes do schema: `server/src/database/schema.js`
 6. Configure chaves reais de `MP_*`, `SENDGRID_*` e `MELHOR_ENVIO_*`
 7. Start: `npm start` (em `server/`)
 8. `Procfile`: `web: node src/server.js`
+9. Opcional (recomendado): `SENTRY_DSN` e `SENTRY_ENVIRONMENT` para o monitoramento de erros, e um monitor de queda em `/api/health` (veja [Operação](#-operação-queda-erros-e-backups))
+
+Antes do deploy, confira se a rodada de testes do GitHub (aba **Actions**) do commit está ✓.
+
+### API no subdomínio (`api.casasopimenta.com.br`)
+
+Hoje o site (`www.casasopimenta.com.br`) e a API (`casa-so-pimenta-api.onrender.com`) são **sites diferentes**: o navegador não manda o cookie de login (`csp_admin_token`, HttpOnly) da API nas chamadas do site, e por isso o site guarda o token no `localStorage`. Com a API em `api.casasopimenta.com.br`, os dois ficam no mesmo site e o cookie passa a funcionar. O servidor e a CSP do site já estão prontos; falta a parte do domínio, que é feita pelo dono nos painéis.
+
+**Etapa 1 — colocar a API no subdomínio (dono, nos painéis; o site continua igual):**
+
+1. **Render:** abra o serviço da API de produção (`casa-so-pimenta-api`) → *Settings* → *Custom Domains* → *Add Custom Domain* → digite `api.casasopimenta.com.br` → *Save*. O Render mostra o registro DNS a criar (um `CNAME` de `api` para `casa-so-pimenta-api.onrender.com`).
+2. **DNS** (onde o domínio é administrado: no Registro.br em *Domínios → casasopimenta.com.br → DNS → Editar zona*; ou na Vercel em *Domains → casasopimenta.com.br → DNS Records*, se os servidores DNS forem os da Vercel): crie o registro
+   - Tipo: `CNAME` · Nome: `api` · Valor: `casa-so-pimenta-api.onrender.com` (no Registro.br, com ponto no fim se o painel pedir) · TTL: o padrão.
+   Não mexa nos registros do `www` nem do domínio sem `www` (são do site na Vercel).
+3. **Esperar:** volte ao Render e clique em *Verify*. A propagação do DNS leva de minutos a algumas horas; depois o Render emite o certificado HTTPS sozinho (aparece *Certificate Issued*/*Verified*). Se o domínio tiver registros `CAA`, eles precisam permitir `letsencrypt.org` e `pki.goog`.
+4. **Conferir:** `https://api.casasopimenta.com.br/` deve responder `{"message":"API Casa Só Pimenta rodando!"}` com cadeado válido. O endereço `onrender.com` continua funcionando junto.
+5. **Variáveis do serviço no Render** (*Environment*):
+   - `ALLOWED_ORIGINS` = `https://www.casasopimenta.com.br,https://casasopimenta.com.br` (são os endereços do **site**, que não mudam; confira que estão lá);
+   - `COOKIE_DOMAIN`: **deixe vazio** (o cookie fica só em `api.casasopimenta.com.br`, que é o que o site chama). Só preencha (`casasopimenta.com.br`) se algum dia outro subdomínio precisar do login;
+   - `COOKIE_SAMESITE`: vazio (= `lax`). **Nunca** `none` em produção (o cookie iria em chamadas de qualquer site);
+   - `COOKIE_SECURE`: vazio (em produção é sempre `Secure`);
+   - `MP_NOTIFICATION_URL` e a URL do webhook no painel do Mercado Pago podem continuar no `onrender.com`; se quiser trocar, use `https://api.casasopimenta.com.br/api/payments/webhook` nos dois e mantenha o mesmo `MP_WEBHOOK_SECRET`.
+   Depois de salvar, o Render faz um deploy novo; no log aparece `Sessão: cookie de sessão: só no host da API, SameSite=lax, Secure=sim, HttpOnly` (e `AVISO: ...` se alguma variável estiver errada).
+
+**Etapa 2 — o site passa a usar o subdomínio (só depois da etapa 1 no ar, com o certificado emitido):**
+
+1. `site/assets/js/config.js`: `var API_PRODUCAO_URL = 'https://api.casasopimenta.com.br';`
+2. `vercel.json`: trocar o endereço da API em `report-uri` e `Reporting-Endpoints` (o teste confere com o `config.js`) e, se quiser, nos `rewrites` de `/catalogo`, `/sitemap.xml` e `/merchant-feed.xml`. **Manter** `https://casa-so-pimenta-api.onrender.com` no `connect-src` e no `img-src` por pelo menos uma semana (navegadores com o `config.js` antigo em cache).
+3. `npm test`, deploy do site e teste uma compra. Para voltar atrás, basta desfazer o `config.js` (a API responde nos dois endereços).
+4. A partir daqui, o login já grava o cookie no navegador e o site manda o cookie junto (as chamadas que precisam de login já usam `credentials: 'include'`). O token no `localStorage` continua sendo usado em paralelo.
+
+**Etapa 3 — tirar o token do `localStorage` (mudança separada, depois da etapa 2 estável):**
+
+- `login.js` deixa de guardar `data.token` (continua guardando nome/e-mail/papel, sem segredo, para o cabeçalho do site); os `getAuthHeaders()` deixam de mandar `Authorization` **na produção**. Durante 7 dias (validade do JWT), quem tiver token antigo no `localStorage` pode continuar mandando, para ninguém ser deslogado; depois, apague o campo.
+- **Previews e API de teste não ganham o cookie** (`*.vercel.app` é outro site): no ambiente `teste` o site continua mandando o `Authorization` (ou a API de teste precisa de um subdomínio próprio).
+- Saber se está logado: o JavaScript não lê o cookie (HttpOnly); use `GET /api/auth/me` (401 = deslogado) e trate `401`/`session_expired` em todas as páginas como logout (hoje a página "Minha conta" ainda mostra os dados guardados mesmo com a sessão vencida).
+- Sair: o `POST /api/auth/logout` apaga o cookie (o site já chama). A API continua aceitando o cabeçalho `Authorization`; se as duas formas vierem, vale o cookie.
+- Proteção contra CSRF com cookie: `SameSite=Lax`, CORS só com as origens do site e corpo JSON. Não coloque em `ALLOWED_ORIGINS` subdomínios que hospedem conteúdo de terceiros.
 
 ### Frontend (Estático)
 
 Hospede em **Netlify**, **Vercel**, **GitHub Pages** ou **Cloudflare Pages**, ou sirva pelo Express em `/site/*`.
 
 Ao hospedar separado, ajuste `API_PRODUCAO_URL` em `site/assets/js/config.js` para a URL real da API (e a mesma URL na CSP do `vercel.json`). Na Vercel, os cabeçalhos de segurança e a CSP vêm do `vercel.json`; os previews seguem as regras de [Ambientes](#-ambientes-produção-teste-e-local).
+
+---
+
+## 🩺 Operação: queda, erros e backups
+
+### `GET /api/health`
+
+Endereço para monitor de queda. Responde `200 {"status":"ok","banco":"ok"}` quando a API está no ar e o banco responde; `503 {"status":"erro","banco":"indisponivel"}` quando o banco falha ou demora mais de 3 segundos. É rápido, não mostra nada interno, não passa pelos limites de requisição (um monitor nunca é bloqueado) e não enche o log de acesso: o log só avisa quando o banco cai e quando volta.
+
+### Monitor de queda (UptimeRobot ou Better Stack)
+
+1. Crie uma conta grátis no [UptimeRobot](https://uptimerobot.com) ou no [Better Stack](https://betterstack.com/uptime). Confira se o plano gratuito permite uso comercial (os termos mudam de tempos em tempos).
+2. Crie um monitor do tipo **HTTP(s)** (no Better Stack, "URL becomes unavailable"):
+   - endereço: `https://casa-so-pimenta-api.onrender.com/api/health`
+   - intervalo: **5 minutos**; tempo limite: 30 segundos
+   - alerta: quando não responder `200` (os dois serviços já tratam 503 e "sem resposta" como fora do ar)
+   - quem recebe: seu e-mail e o app no celular
+3. Opcional: um segundo monitor para o site, `https://www.casasopimenta.com.br` (está na Vercel, não gasta nada do Render).
+4. **Não** monitore a API de teste (veja abaixo).
+
+**Por que só a produção, e o plano do Render.** No plano gratuito, o Render faz a API "dormir" depois de 15 minutos sem visitas; a próxima visita espera perto de 1 minuto para ela acordar. Para uma loja isso custa venda (o cliente desiste no carregamento) e avisos do Mercado Pago podem chegar com a API dormindo. Um monitor a cada 5 minutos mantém a API sempre acordada, mas um serviço gratuito acordado o mês inteiro gasta ~720 a 744 horas, quase todas as **750 horas grátis por mês**, que são **somadas** entre todos os serviços gratuitos (API de produção + API de teste). Quando as horas acabam, o Render suspende os serviços gratuitos até o mês seguinte. Por isso:
+
+- **Recomendado:** passar só a API de produção para o plano pago mais simples do Render (Starter, perto de US$ 7/mês: Dashboard → serviço → Settings → Instance Type). Ela nunca dorme, não gasta as horas grátis, e o monitor a cada 5 minutos serve só para avisar de queda. A API de teste continua grátis e dormindo; acorda sozinha quando um preview a usa.
+- **Tudo grátis:** monitorar a produção a cada 5 minutos (mantém acordada e gasta ~744 h) e **não** monitorar a API de teste. Sobram só umas 6 horas por mês para a API de teste: depois disso ela fica suspensa até o mês virar e os previews da Vercel mostram erro de API. Alternativa: criar a API de teste em outro workspace do Render (pela documentação atual, as horas grátis contam por workspace; confira em Billing).
+- **Evite** um monitor com intervalo maior que 15 minutos "para economizar": a API dorme entre as checagens, cada checagem a acorda (gasta horas do mesmo jeito) e a demora para acordar dispara alarmes falsos.
+
+### Monitoramento de erros (Sentry)
+
+A API manda para o [Sentry](https://sentry.io) os erros que ninguém tratou (os que derrubariam o processo), os erros 5xx e falha do banco ao iniciar. Você recebe um e-mail com o erro, a rota e a linha do código. **Nenhum dado pessoal vai junto**: sem corpo do pedido, sem cabeçalhos/cookies, sem usuário/IP, e e-mail, CPF, telefone, CEP e tokens que apareçam numa mensagem viram `[email]`, `[cpf]`... Só o servidor usa o Sentry (o site não carrega nenhum script dele, então CSP e consentimento de cookies não mudam). Com `SENTRY_DSN` vazia ou ausente fica desligado e o pacote nem é carregado.
+
+Dependência: `@sentry/node` (SDK oficial do Sentry para Node, linha 10, sem binários nativos).
+
+Como ligar (uns 10 minutos):
+
+1. Crie a conta em [sentry.io](https://sentry.io) (plano Developer, grátis: 1 usuário e alguns milhares de erros por mês). A região dos dados (EUA ou União Europeia) tanto faz, porque nada pessoal é enviado.
+2. Crie **dois projetos**, plataforma **Node.js** (ou **Express**): `casa-so-pimenta-api` (produção) e `casa-so-pimenta-api-teste` (teste). Separados, um erro da API de teste nunca vira alarme da loja e um não gasta a cota do outro. Ignore as instruções de instalação que o Sentry mostra: o código já está pronto.
+3. Em cada projeto, copie a **DSN**: Settings → Projects → (o projeto) → **Client Keys (DSN)**. Ela tem a cara de `https://abc123@o456.ingest.us.sentry.io/789`.
+4. Ainda em cada projeto, Settings → **Security & Privacy**: deixe "Data Scrubber" e "Use Default Scrubbers" ligados e ligue **"Prevent Storing of IP Addresses"** (segunda camada de proteção).
+5. No [Render](https://dashboard.render.com), serviço **casa-so-pimenta-api** → **Environment** → Add Environment Variable:
+   - `SENTRY_DSN` = a DSN do projeto de **produção**
+   - `SENTRY_ENVIRONMENT` = `producao`
+
+   e **Save Changes** (o Render reinicia a API sozinho).
+6. No serviço **casa-so-pimenta-api-teste**, o mesmo com a DSN do projeto de **teste** e `SENTRY_ENVIRONMENT` = `teste`.
+7. Confira em **Logs** de cada serviço a linha `Monitoramento de erros (Sentry) ligado. Ambiente: producao, versão 1a2b3c4d5e6f.` A versão é o commit do deploy (o Render informa sozinho em `RENDER_GIT_COMMIT`), então cada erro mostra em qual deploy apareceu.
+8. Avisos: o projeto já vem com alerta por e-mail para erro novo (Sentry → Alerts). Instale o app do Sentry no celular se quiser notificação.
+
+Para desligar, apague `SENTRY_DSN` no Render (ou deixe vazia) e salve. Não coloque a DSN no código nem no `.env` do repositório.
+
+### Backups do banco (Supabase)
+
+**O que o plano oferece** (confira em Supabase → seu projeto → **Database → Backups**; os planos mudam):
+
+- **Free:** não há backup automático que você consiga restaurar pelo painel. A cópia de segurança é a que você mesmo faz (abaixo).
+- **Pro (perto de US$ 25/mês):** backup diário automático guardado por 7 dias, restaurável pelo painel (Database → Backups → Restore). Voltar a qualquer minuto (PITR) é um adicional pago.
+
+Em qualquer plano, faça também o backup manual: é a cópia que fica com você se algo acontecer com a conta.
+
+**Backup manual com `pg_dump`** (uma vez por semana e sempre antes de uma mudança grande):
+
+1. Instale as ferramentas do PostgreSQL na mesma versão do seu Supabase ou mais nova (a versão aparece em Settings → Infrastructure): Windows, instalador do PostgreSQL marcando só "Command Line Tools"; Mac, `brew install libpq`; Linux, `sudo apt install postgresql-client`.
+2. No Supabase, botão **Connect** → **Session pooler** (funciona em qualquer internet; a "Direct connection" exige IPv6). Copie o endereço e **tire a senha** dele.
+3. Rode (a senha do banco é pedida na hora, assim ela não fica gravada no histórico do terminal):
+   ```bash
+   pg_dump "postgresql://postgres.SEU_PROJETO@aws-0-SUA_REGIAO.pooler.supabase.com:5432/postgres" \
+     --schema=public --format=custom --no-owner --no-privileges \
+     --file=casa-so-pimenta-2026-12-08.dump
+   ```
+   `--schema=public` pega as tabelas da loja (o resto do banco é interno do Supabase).
+4. Confira que veio tudo: `pg_restore --list casa-so-pimenta-2026-12-08.dump | grep "TABLE DATA"` deve listar `orders`, `products`, `users`, `coupons`...
+5. **Guarde com segurança: o arquivo tem nome, e-mail, telefone, CPF e endereço dos clientes (LGPD).**
+   - Criptografe antes de guardar: `gpg --symmetric --cipher-algo AES256 casa-so-pimenta-2026-12-08.dump` (ou 7-Zip com senha e criptografia AES-256) e apague o `.dump` aberto. A senha vai num gerenciador de senhas.
+   - Guarde em dois lugares seus (computador + HD externo ou nuvem pessoal). Nunca no GitHub, e-mail, WhatsApp ou pasta compartilhada.
+   - Fique só com as últimas 4 cópias e apague as antigas.
+   - Não automatize isso pelo GitHub Actions: o backup ficaria guardado fora do seu controle, com dados de clientes.
+
+**Teste a restauração** (a cada 1 a 3 meses), num banco descartável no seu computador. Nunca restaure no Supabase de produção nem no de teste (o de teste é usado pelos previews da Vercel e não deve ter dados de clientes). Com o [Docker](https://www.docker.com) instalado:
+
+```bash
+gpg --output restauracao.dump --decrypt casa-so-pimenta-2026-12-08.dump.gpg
+docker run --name restauracao -e POSTGRES_PASSWORD=teste -e POSTGRES_DB=restauracao -p 5433:5432 -d postgres:17
+# espere uns 10 segundos o banco subir; a senha pedida é "teste"
+pg_restore -h localhost -p 5433 -U postgres -d restauracao --no-owner --no-privileges restauracao.dump
+psql -h localhost -p 5433 -U postgres -d restauracao \
+  -c "SELECT (SELECT count(*) FROM orders) AS pedidos, (SELECT count(*) FROM products) AS produtos, (SELECT count(*) FROM users) AS contas"
+```
+
+Um aviso `schema "public" already exists` no `pg_restore` é normal. Compare os números com o painel admin. Deu certo? Apague tudo o que tem dado de cliente: `docker rm -f restauracao` e o arquivo `restauracao.dump`. Use `postgres:15` no lugar de `postgres:17` se o seu Supabase for da versão 15.
 
 ---
 
@@ -476,6 +667,9 @@ Ao hospedar separado, ajuste `API_PRODUCAO_URL` em `site/assets/js/config.js` pa
   - cartão: chave de idempotência = pedido + token do cartão (um reenvio da mesma tentativa devolve o mesmo pagamento). Tentativa sem resposta definitiva (tempo esgotado, rede, 5xx) fica marcada em `orders.payment_attempt_key` e a próxima cobrança do pedido procura os pagamentos dele no Mercado Pago antes de cobrar (sem resposta: `503 payment_check_unavailable`, nada é cobrado);
   - Pix: um QR Code por pedido. Pix pendente, válido e do mesmo valor é devolvido de novo (`reused: true`); vencido, a menos de 5 minutos de vencer ou de outro valor é cancelado no Mercado Pago antes de gerar outro. Vencimento de 1 hora (`transactions.payments[].expiration_time = "PT1H"`). Cartão num pedido com Pix valendo: `409 pix_pending`;
   - webhook: pagamento aprovado só vira "pago" se o valor conferir com `orders.total` (até R$ 0,01 de diferença). Valor diferente, segundo pagamento do mesmo pedido ou pagamento em pedido cancelado ficam em `orders.payment_review` (id, valor e data, com alerta no log) e aparecem no admin de pedidos ("Conferir pagamento" e o filtro "Pagamento a conferir"). "Pago" nunca volta atrás, aviso de tentativa antiga não mexe no pedido e falha ao processar o aviso responde 500 para o Mercado Pago reenviar
+- **Pix vencido vira cancelado sozinho** (`server/src/services/pixVencido.js`): no boot do servidor e a cada `PIX_VENCIDO_INTERVALO_MINUTOS` (padrão 5), pedido pendente no Pix com o QR Code vencido há mais de 10 minutos é conferido no Mercado Pago: pago no último segundo é registrado como pago (não cancela); Pix ainda aberto lá é cancelado lá primeiro; vencido/cancelado lá vira pedido cancelado (`cancel_reason = 'pix_vencido'`). Sem resposta do Mercado Pago, tenta de novo na próxima rodada e só cancela sem confirmar depois de 24 h do vencimento (pagamento que chegar depois fica em conferência). Nunca cancela pedido pago, em conferência, com cartão em análise ou com um pagamento sendo processado; cada cancelamento repete todas as condições com o pedido travado (`FOR UPDATE`), então várias instâncias podem rodar juntas. Pedido de antes das colunas `pix_*` usa a validade antiga de 24 h. Nenhum e-mail sai nesse cancelamento e o estoque não muda
+- **Uso do cupom volta no cancelamento** (`server/src/services/cancelamentoPedido.js`): o uso (`coupons.times_used`) sobe na criação do pedido e volta **uma vez só** quando o pedido passa a cancelado, por qualquer caminho (Pix vencido, aviso do Mercado Pago de cancelado/expirado/estornado, cliente ou admin), na mesma transação do cancelamento. `orders.coupon_use_returned_at` marca a devolução; `orders.cancelled_at` e `orders.cancel_reason` (`pix_vencido`, `pagamento_cancelado`, `pagamento_estornado`, `cliente`, `admin`) aparecem em "Meus pedidos" e no admin. Pedidos cancelados antes desta versão não são mexidos. Estoque não muda
+- **Carrinho por tipo + id**: produto e kit têm ids independentes; no carrinho do navegador (`site/assets/js/carrinho.js`), no checkout e no `/api/cart` cada item é identificado por tipo + id (produto 11 e kit 11 são itens diferentes). Carrinho antigo salvo no navegador (itens sem `tipo`) é lido como produto
 
 ---
 

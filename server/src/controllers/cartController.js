@@ -21,6 +21,17 @@ function setCartCookie(res, token) {
   }
 }
 
+/* Identidade do item no carrinho: tipo + id. Produto e kit têm ids independentes (produto 11 e
+   kit 11 são itens diferentes), então a busca compara as DUAS colunas: a que tem o id e a outra
+   vazia. IS NOT DISTINCT FROM trata NULL = NULL como igual. */
+const SQL_MESMO_ITEM = 'product_id IS NOT DISTINCT FROM $2 AND kit_id IS NOT DISTINCT FROM $3';
+
+function idPositivo(valor) {
+  if (valor === undefined || valor === null || valor === '') return null;
+  const n = Number(valor);
+  return Number.isInteger(n) && n > 0 ? n : NaN;
+}
+
 async function getOrCreateCart(client, userId, cartToken) {
   let result;
 
@@ -150,8 +161,13 @@ export async function getCart(req, res) {
 
 export async function addItem(req, res) {
   try {
-    const { product_id, kit_id, quantity } = req.body;
+    const product_id = idPositivo(req.body.product_id);
+    const kit_id = idPositivo(req.body.kit_id);
+    const { quantity } = req.body;
 
+    if (Number.isNaN(product_id) || Number.isNaN(kit_id)) {
+      return res.status(400).json({ message: 'product_id ou kit_id invalido.' });
+    }
     if (!product_id && !kit_id) {
       return res.status(400).json({ message: 'product_id ou kit_id e obrigatorio.' });
     }
@@ -201,7 +217,7 @@ export async function addItem(req, res) {
       }
 
       const existingItem = await client.query(
-        'SELECT id, quantity FROM cart_items WHERE cart_id = $1 AND (product_id = $2 OR kit_id = $3)',
+        'SELECT id, quantity FROM cart_items WHERE cart_id = $1 AND ' + SQL_MESMO_ITEM,
         [cartId, product_id || null, kit_id || null]
       );
 
@@ -460,7 +476,7 @@ export async function mergeGuestCart(req, res) {
 
       for (const gItem of guestItems.rows) {
         const existing = await client.query(
-          'SELECT id, quantity FROM cart_items WHERE cart_id = $1 AND (product_id = $2 OR kit_id = $3)',
+          'SELECT id, quantity FROM cart_items WHERE cart_id = $1 AND ' + SQL_MESMO_ITEM,
           [userCartId, gItem.product_id || null, gItem.kit_id || null]
         );
 

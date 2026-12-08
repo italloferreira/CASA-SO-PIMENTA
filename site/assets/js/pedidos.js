@@ -36,18 +36,73 @@
     cancelled: 'Cancelado'
   };
 
-  function statusBadge(status) {
-    var label = statusLabels[status] || status;
-    return '<span class="badge-status badge-' + status + '">' + label + '</span>';
+  function esc(valor) {
+    return String(valor === null || valor === undefined ? '' : valor)
+      .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#039;');
   }
 
-  function pagamentoBadge(paymentStatus, paymentMethod) {
-    var label = pagamentoLabels[paymentStatus] || paymentStatus;
-    var cls = 'pendente';
-    if (paymentStatus === 'paid') cls = 'pago';
-    else if (paymentStatus === 'rejected' || paymentStatus === 'refunded' || paymentStatus === 'chargeback') cls = 'recusado';
-    var method = paymentMethod === 'pix' ? 'PIX' : paymentMethod === 'cartao' ? 'Cartão' : paymentMethod;
-    return '<span class="badge-pagamento ' + cls + '">' + method + ' &middot; ' + label + '</span>';
+  function statusBadge(status) {
+    var label = statusLabels[status] || status;
+    return '<span class="badge-status badge-' + esc(status) + '">' + esc(label) + '</span>';
+  }
+
+  /* Situação do pagamento mostrada ao cliente (mesma regra em detalhe-pedido.js). Além do
+     payment_status, olha:
+     - payment_review: pagamento recebido que a loja está conferindo (trava contra cobrança
+       duplicada) — nunca "Aguardando pagamento", que faria o cliente pagar de novo;
+     - Pix vencido: cancelado pela rotina do Pix vencido (cancel_reason) ou pelo aviso de Pix
+       expirado do Mercado Pago, ou Pix que já venceu e ainda vai ser cancelado;
+     - cartão em análise no Mercado Pago.
+     Backend antigo (sem cancel_reason): cai nos outros sinais ou no rótulo de sempre. */
+  var STATUS_MP_EM_ANALISE = ['in_process', 'pending', 'authorized'];
+  var PAGAMENTO_RECUSADO = ['rejected', 'refunded', 'chargeback', 'cancelled'];
+
+  function pixVencido(pedido) {
+    if (pedido.payment_method !== 'pix' || pedido.payment_status === 'paid') return false;
+    if (pedido.status === 'cancelled') {
+      return pedido.cancel_reason === 'pix_vencido' || (!pedido.cancel_reason && pedido.payment_mp_status === 'expired');
+    }
+    if (pedido.status !== 'pending' || pedido.payment_status !== 'pending' || !pedido.pix_expires_at) return false;
+    var vence = new Date(pedido.pix_expires_at).getTime();
+    return !isNaN(vence) && vence < Date.now();
+  }
+
+  function situacaoPagamento(pedido) {
+    if (pedido.payment_review) {
+      return {
+        texto: 'Pagamento em conferência', classe: 'pendente',
+        aviso: 'Recebemos um pagamento deste pedido e a loja está conferindo. Não é preciso pagar de novo. Se tiver dúvida, fale com a loja.'
+      };
+    }
+    if (pixVencido(pedido)) {
+      return {
+        texto: 'Pix vencido', classe: 'recusado',
+        aviso: pedido.status === 'cancelled'
+          ? 'O Pix venceu sem pagamento e o pedido foi cancelado. Para comprar estes itens, faça um novo pedido.'
+          : 'O Pix venceu sem pagamento e o pedido vai ser cancelado. Para comprar estes itens, faça um novo pedido.'
+      };
+    }
+    if (pedido.payment_status === 'pending' && pedido.payment_method === 'cartao' && pedido.payment_external_id &&
+        (!pedido.payment_mp_status || STATUS_MP_EM_ANALISE.indexOf(pedido.payment_mp_status) !== -1)) {
+      return {
+        texto: 'Cartão em análise', classe: 'pendente',
+        aviso: 'O Mercado Pago está analisando o pagamento com cartão. A resposta chega por e-mail; não é preciso pagar de novo.'
+      };
+    }
+    if (pedido.status === 'cancelled' && pedido.payment_status === 'pending') {
+      return { texto: 'Não pago', classe: 'recusado', aviso: '' };
+    }
+    var classe = 'pendente';
+    if (pedido.payment_status === 'paid') classe = 'pago';
+    else if (PAGAMENTO_RECUSADO.indexOf(pedido.payment_status) !== -1) classe = 'recusado';
+    return { texto: pagamentoLabels[pedido.payment_status] || pedido.payment_status || '—', classe: classe, aviso: '' };
+  }
+
+  function pagamentoBadge(pedido) {
+    var situacao = situacaoPagamento(pedido);
+    var method = pedido.payment_method === 'pix' ? 'PIX' : pedido.payment_method === 'cartao' ? 'Cartão' : pedido.payment_method;
+    return '<span class="badge-pagamento ' + situacao.classe + '"' + (situacao.aviso ? ' title="' + esc(situacao.aviso) + '"' : '') + '>' +
+      esc(method) + ' &middot; ' + esc(situacao.texto) + '</span>';
   }
 
   function formatData(dataStr) {
@@ -73,7 +128,7 @@
         '<span>' + (pedido.delivery_type === 'delivery' ? 'Entrega' : pedido.delivery_type === 'pickup' ? 'Retirada' : 'Combinar frete') + '</span>' +
       '</div>' +
       '<div class="pedido-card-footer">' +
-        '<span>' + pagamentoBadge(pedido.payment_status, pedido.payment_method) + '</span>' +
+        '<span>' + pagamentoBadge(pedido) + '</span>' +
         '<span class="pedido-card-total">' + formatPreco(pedido.total) + '</span>' +
       '</div>' +
     '</div>';

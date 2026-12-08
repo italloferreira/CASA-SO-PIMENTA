@@ -1,5 +1,6 @@
 import { pool } from '../database/connection.js';
 import { rankearSemelhantes } from '../utils/similarity.js';
+import { idOuSlug } from '../utils/idOuSlug.js';
 
 // Marca = trecho depois do último " - " do nome ("Conserva 100g - Nativa Alimentos").
 // Aceita o traço colado na marca ("180g -Nativa") e en/em dash; nome sem traço não tem marca.
@@ -82,9 +83,14 @@ export async function listProducts(req, res) {
   }
 }
 
+// GET /api/products/:id — :id pode ser o id ou o slug (página /produto/<slug> do site)
 export async function getProductById(req, res) {
   try {
-    const { id } = req.params;
+    const chave = idOuSlug(req.params.id);
+
+    if (!chave) {
+      return res.status(400).json({ message: 'Produto inválido.' });
+    }
 
     const result = await pool.query(`
       SELECT
@@ -93,8 +99,8 @@ export async function getProductById(req, res) {
         categories.slug AS category_slug
       FROM products
       LEFT JOIN categories ON categories.id = products.category_id
-      WHERE products.id = $1
-    `, [id]);
+      WHERE products.${chave.campo} = $1
+    `, [chave.valor]);
 
     const product = result.rows[0];
 
@@ -109,7 +115,7 @@ export async function getProductById(req, res) {
       FROM product_images
       WHERE product_id = $1
       ORDER BY position ASC, id ASC
-    `, [id]);
+    `, [product.id]);
 
     product.images = imagesResult.rows.map(function (row) { return row.image_url; });
 
@@ -121,12 +127,12 @@ export async function getProductById(req, res) {
 }
 
 // Produto base esgotado ou inativo continua recebendo sugestões: é quando elas mais ajudam
+// :id pode ser o id ou o slug do produto
 export async function getSimilarProducts(req, res) {
   try {
-    const { id } = req.params;
+    const chave = idOuSlug(req.params.id);
 
-    // até 9 dígitos: cabe no INTEGER do Postgres
-    if (!/^\d{1,9}$/.test(id)) {
+    if (!chave) {
       return res.status(400).json({ message: 'ID de produto inválido.' });
     }
 
@@ -139,8 +145,8 @@ export async function getSimilarProducts(req, res) {
         categories.slug AS category_slug
       FROM products
       LEFT JOIN categories ON categories.id = products.category_id
-      WHERE products.id = $1
-    `, [id]);
+      WHERE products.${chave.campo} = $1
+    `, [chave.valor]);
 
     const base = baseResult.rows[0];
 
@@ -150,14 +156,14 @@ export async function getSimilarProducts(req, res) {
 
     const candidatos = await pool.query(`
       SELECT
-        products.id, products.name, products.price, products.compare_price, products.image_url,
+        products.id, products.slug, products.name, products.price, products.compare_price, products.image_url,
         products.stock, products.is_active, products.category_id,
         categories.name AS category_name,
         categories.slug AS category_slug
       FROM products
       LEFT JOIN categories ON categories.id = products.category_id
       WHERE products.is_active = 1 AND products.stock = true AND products.id <> $1
-    `, [id]);
+    `, [base.id]);
 
     res.json({
       category_slug: base.category_slug,

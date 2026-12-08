@@ -119,8 +119,11 @@ test('vercel.json: uma regra para todas as páginas e arquivos, e a regra do adm
   const admin = vercel.headers.find((r) => r.source === '/site/pages/admin/(.*)');
   assert.ok(admin, 'a regra do admin (X-Robots-Tag) não pode sumir');
   assert.deepEqual(admin.headers, [{ key: 'X-Robots-Tag', value: 'noindex, nofollow' }]);
-  // redirects e rewrites de antes, sem mudança
-  assert.equal(vercel.redirects.length, 2);
+  // redirects e rewrites de antes continuam; os novos são só os dos endereços amigáveis (/produto/, /kit/)
+  for (const fonte of ['/', '/site/pages/produtos/pimentas/index.html']) {
+    assert.ok(vercel.redirects.some((r) => r.source === fonte), 'redirect ' + fonte + ' sumiu');
+  }
+  assert.ok(vercel.redirects.every((r) => ['/', '/site/pages/produtos/pimentas/index.html'].includes(r.source) || /^\/(produto|kit)\//.test(r.source)));
   assert.ok(vercel.rewrites.some((r) => r.source === '/catalogo'));
 });
 

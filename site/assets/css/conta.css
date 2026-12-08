@@ -279,6 +279,110 @@ main {
   text-align: center;
 }
 
+/* Card "Seus dados e privacidade" (LGPD): baixar meus dados e excluir a conta */
+.privacidade-texto {
+  font-size: 14px;
+  line-height: 1.5;
+  color: var(--cor-cinza-texto-secundario);
+  margin-bottom: 20px;
+}
+
+.privacidade-texto a {
+  color: var(--cor-vermelho-primario);
+}
+
+.btn-secundario {
+  width: 100%;
+  padding: 12px;
+  background: var(--cor-branco);
+  color: var(--cor-preto);
+  border: 1.5px solid var(--cor-cinza-borda);
+  border-radius: 8px;
+  font-family: var(--font-principal);
+  font-size: 15px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.2s, border-color 0.2s;
+}
+
+.btn-secundario:hover { background: var(--cor-cinza-hover); border-color: var(--cor-preto); }
+.btn-secundario:disabled { opacity: 0.6; cursor: not-allowed; }
+
+.btn-link-perigo,
+.btn-link {
+  background: none;
+  border: none;
+  padding: 6px 0;
+  font-family: var(--font-principal);
+  font-size: 14px;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.btn-link-perigo { color: var(--cor-vermelho-primario); margin-top: 8px; }
+.btn-link { color: var(--cor-cinza-texto-secundario); margin: -8px 0 16px; }
+
+.msg-privacidade {
+  font-size: 13px;
+  margin-top: 8px;
+  min-height: 18px;
+  line-height: 1.4;
+}
+
+.msg-privacidade.erro { color: var(--cor-vermelho-primario); }
+.msg-privacidade.ok { color: var(--cor-verde-primario); }
+
+.painel-excluir {
+  margin-top: 12px;
+  padding: 20px;
+  border: 1.5px solid var(--cor-vermelho-primario);
+  border-radius: 10px;
+  background: var(--cor-vermelho-fundo-claro);
+}
+
+.painel-excluir[hidden] { display: none; }
+
+.painel-excluir h3 {
+  font-size: 16px;
+  color: var(--cor-vermelho-primario);
+  margin-bottom: 10px;
+}
+
+.painel-excluir ul {
+  padding-left: 18px;
+  margin-bottom: 18px;
+  font-size: 14px;
+  line-height: 1.5;
+}
+
+.painel-excluir li + li { margin-top: 6px; }
+
+.painel-excluir .campo-conta input { background: var(--cor-branco); }
+
+.painel-excluir-botoes {
+  display: flex;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.painel-excluir-botoes button { flex: 1 1 180px; width: auto; }
+
+.btn-perigo {
+  padding: 12px;
+  background: var(--cor-vermelho-primario);
+  color: var(--cor-branco);
+  border: none;
+  border-radius: 8px;
+  font-family: var(--font-principal);
+  font-size: 15px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.2s;
+}
+
+.btn-perigo:hover { background: var(--cor-vermelho-hover); }
+.btn-perigo:disabled { opacity: 0.6; cursor: not-allowed; }
+
 /* ── FOOTER ── */
 footer {
   background-color: var(--cor-footer-fundo);

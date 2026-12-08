@@ -108,7 +108,7 @@ test('rankearSemelhantes respeita o limite e é determinístico (empate desfeito
 test('rankearSemelhantes devolve só os campos do card (sem pontuação interna)', () => {
   const base = produto(1, 'Orégano', { category_id: 7 });
   const [r] = rankearSemelhantes(base, [produto(2, 'Cominho', { category_id: 7, description: 'x', image_url: '/a.jpg', category_slug: 'temperos', category_name: 'Temperos' })], 8);
-  assert.deepEqual(Object.keys(r).sort(), ['category_name', 'category_slug', 'compare_price', 'id', 'image_url', 'name', 'price', 'stock']);
+  assert.deepEqual(Object.keys(r).sort(), ['category_name', 'category_slug', 'compare_price', 'id', 'image_url', 'name', 'price', 'slug', 'stock']);
 });
 
 test('rankearSemelhantes com lista vazia ou limite inválido', () => {
@@ -170,7 +170,8 @@ test('rankearKitsSemelhantes: preço mais próximo desempata; ordem determiníst
 
 test('rankearKitsSemelhantes devolve só os campos do card do kit', () => {
   const [k] = rankearKitsSemelhantes(kit(1, 'Kit A'), [kit(2, 'Kit B', { description: 'x', slug: 'kit-b', is_featured: 1 })], 8);
-  assert.deepEqual(Object.keys(k).sort(), ['id', 'image_url', 'name', 'price', 'stock']);
+  assert.deepEqual(Object.keys(k).sort(), ['id', 'image_url', 'name', 'price', 'slug', 'stock']);
+  assert.equal(k.slug, 'kit-b', 'o card leva o slug (link /kit/<slug>)');
 });
 
 test('rankearKitsSemelhantes não altera o ranking de produtos (mesmos dados, funções separadas)', () => {
@@ -178,5 +179,5 @@ test('rankearKitsSemelhantes não altera o ranking de produtos (mesmos dados, fu
   const candidatos = [produto(2, 'Kit Sal', { category_id: 9 }), produto(3, 'Pimenta Rosa', { category_id: 7 })];
   // para produtos, "kit" é uma palavra como outra qualquer e a categoria pesa
   assert.deepEqual(rankearSemelhantes(base, candidatos, 8).map((p) => p.id), [3, 2]);
-  assert.deepEqual(Object.keys(rankearSemelhantes(base, candidatos, 8)[0]).sort(), ['category_name', 'category_slug', 'compare_price', 'id', 'image_url', 'name', 'price', 'stock']);
+  assert.deepEqual(Object.keys(rankearSemelhantes(base, candidatos, 8)[0]).sort(), ['category_name', 'category_slug', 'compare_price', 'id', 'image_url', 'name', 'price', 'slug', 'stock']);
 });

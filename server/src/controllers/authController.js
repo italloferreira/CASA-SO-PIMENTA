@@ -6,6 +6,8 @@ import { pool } from '../database/connection.js';
 import { forgotPasswordEmail } from '../utils/emailTemplates.js';
 import { getMailFrom } from '../utils/mailFrom.js';
 import { sendMail, isMailConfigured } from '../utils/mailer.js';
+import { esquecerSessao, versaoDaSessao } from '../middlewares/authMiddleware.js';
+import { gravarCookieSessao, apagarCookieSessao } from '../utils/cookieSessao.js';
 
 export async function register(req, res) {
   const { name, email, password, phone } = req.body;
@@ -99,7 +101,8 @@ function sendSession(res, user) {
   const token = jwt.sign(
     {
       id: user.id,
-      role: user.role
+      role: user.role,
+      sv: versaoDaSessao(user) // versão das sessões: muda quando a senha é trocada (authMiddleware)
     },
     process.env.JWT_SECRET,
     {
@@ -107,12 +110,8 @@ function sendSession(res, user) {
     }
   );
 
-  res.cookie('csp_admin_token', token, {
-    httpOnly: true,
-    secure: process.env.NODE_ENV === 'production',
-    sameSite: 'lax',
-    maxAge: 7 * 24 * 60 * 60 * 1000
-  });
+  // atributos do cookie: COOKIE_DOMAIN, COOKIE_SAMESITE e COOKIE_SECURE (utils/cookieSessao.js)
+  gravarCookieSessao(res, token);
 
   res.json({
     token,
@@ -204,11 +203,7 @@ export async function googleLogin(req, res) {
 }
 
 export async function logout(req, res) {
-  res.clearCookie('csp_admin_token', {
-    httpOnly: true,
-    secure: process.env.NODE_ENV === 'production',
-    sameSite: 'lax'
-  });
+  apagarCookieSessao(res);
   res.json({ message: 'Sessão encerrada.' });
 }
 
@@ -271,6 +266,15 @@ export async function updateProfile(req, res) {
   });
 }
 
+/* Token do link de "esqueci a senha": 32 bytes aleatórios (64 caracteres hex) no link do e-mail.
+   No banco fica só o SHA-256 dele (password_resets.token_hash): quem lê o banco não consegue
+   montar um link válido. Links enviados antes desta versão (token em texto puro) não valem mais. */
+const FORMATO_TOKEN_RECUPERACAO = /^[0-9a-f]{64}$/i;
+
+export function hashTokenRecuperacao(token) {
+  return crypto.createHash('sha256').update(String(token).toLowerCase()).digest('hex');
+}
+
 export async function forgotPassword(req, res) {
   const { email } = req.body;
 
@@ -304,9 +308,9 @@ export async function forgotPassword(req, res) {
 
   try {
     await pool.query(`
-      INSERT INTO password_resets (user_id, token, expires_at)
+      INSERT INTO password_resets (user_id, token_hash, expires_at)
       VALUES ($1, $2, NOW() + INTERVAL '1 hour')
-    `, [user.id, token]);
+    `, [user.id, hashTokenRecuperacao(token)]);
   } catch (err) {
     console.error('Erro ao salvar token:', err.message);
     return res.status(500).json({ message: 'Erro interno. Tente novamente.' });
@@ -345,39 +349,72 @@ export async function resetPassword(req, res) {
     return res.status(400).json({ message: 'Token e nova senha são obrigatórios.' });
   }
 
-  if (password.length < 8) {
+  if (typeof password !== 'string' || password.length < 8) {
     return res.status(400).json({ message: 'A senha deve ter no mínimo 8 caracteres.' });
   }
 
-  let result;
+  if (typeof token !== 'string' || !FORMATO_TOKEN_RECUPERACAO.test(token)) {
+    return res.status(400).json({ message: 'Token inválido ou expirado.' });
+  }
+
+  const tokenHash = hashTokenRecuperacao(token);
+
+  // confere antes de gastar tempo com o bcrypt (a conferência que vale é a da transação, abaixo)
   try {
-    result = await pool.query(`
-      SELECT * FROM password_resets
-      WHERE token = $1 AND used = 0 AND expires_at > NOW()
-    `, [token]);
+    const result = await pool.query(`
+      SELECT id FROM password_resets
+      WHERE token_hash = $1 AND used = 0 AND expires_at > NOW()
+    `, [tokenHash]);
+    if (result.rows.length === 0) {
+      return res.status(400).json({ message: 'Token inválido ou expirado.' });
+    }
   } catch (err) {
     console.error('Erro ao consultar token:', err.message);
     return res.status(503).json({ message: 'Banco de dados indisponível.' });
   }
 
-  if (result.rows.length === 0) {
-    return res.status(400).json({ message: 'Token inválido ou expirado.' });
-  }
-
-  const reset = result.rows[0];
   const hashedPassword = await bcrypt.hash(password, 10);
 
+  /* Numa transação só: gasta o token (dois envios do mesmo link ao mesmo tempo: só um passa),
+     troca a senha, soma 1 na versão das sessões (todo login anterior, em qualquer aparelho, deixa de
+     valer) e invalida os outros links ainda abertos do mesmo usuário. */
+  let client;
   try {
-    await pool.query(`
-      UPDATE users SET password = $1, updated_at = CURRENT_TIMESTAMP WHERE id = $2
-    `, [hashedPassword, reset.user_id]);
-    await pool.query(`
-      UPDATE password_resets SET used = 1 WHERE id = $1
-    `, [reset.id]);
+    client = await pool.connect();
   } catch (err) {
+    console.error('Erro ao redefinir senha (banco):', err.message);
+    return res.status(503).json({ message: 'Banco de dados indisponível.' });
+  }
+  let userId;
+  try {
+    await client.query('BEGIN');
+    const usado = await client.query(`
+      UPDATE password_resets SET used = 1
+      WHERE token_hash = $1 AND used = 0 AND expires_at > NOW()
+      RETURNING user_id
+    `, [tokenHash]);
+    if (usado.rows.length === 0) {
+      await client.query('ROLLBACK');
+      return res.status(400).json({ message: 'Token inválido ou expirado.' });
+    }
+    userId = usado.rows[0].user_id;
+    await client.query(`
+      UPDATE users
+      SET password = $1, session_version = session_version + 1, updated_at = CURRENT_TIMESTAMP
+      WHERE id = $2
+    `, [hashedPassword, userId]);
+    await client.query(`
+      UPDATE password_resets SET used = 1 WHERE user_id = $1 AND used = 0
+    `, [userId]);
+    await client.query('COMMIT');
+  } catch (err) {
+    await client.query('ROLLBACK').catch(() => {});
     console.error('Erro ao redefinir senha:', err.message);
     return res.status(500).json({ message: 'Erro ao redefinir senha. Tente novamente.' });
+  } finally {
+    client.release();
   }
 
+  esquecerSessao(userId);
   res.json({ message: 'Senha redefinida com sucesso.' });
 }
