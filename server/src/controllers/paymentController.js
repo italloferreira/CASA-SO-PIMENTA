@@ -4,6 +4,7 @@ import crypto from 'crypto';
 import { calcularValorPagamento, buscarDescontoPixPercent } from '../utils/valorPagamento.js';
 import { formasDoCupom, identificarCliente, clienteJaUsouCupom, VALIDACAO_CUPOM_JA_USADO } from '../utils/cupom.js';
 import { mercadoPago, chaveIdempotencia, erroSemRespostaDefinitiva } from '../services/mercadoPago.js';
+import { aoCancelarPedido, motivoCancelamentoMercadoPago } from '../services/cancelamentoPedido.js';
 
 export function getPublicKey() {
   return process.env.NODE_ENV === 'production'
@@ -399,6 +400,10 @@ export async function registrarPagamento(orderId, info) {
         [orderId].concat(colunas.map((c) => decisao.campos[c]))
       );
       order = r.rows[0];
+      // o aviso cancelou o pedido agora: devolve o uso do cupom (uma vez só), na mesma transação
+      if (o.status !== 'cancelled' && order.status === 'cancelled') {
+        await aoCancelarPedido(client, orderId, motivoCancelamentoMercadoPago(info));
+      }
     }
     await client.query('COMMIT');
     resultado = { efeito: decisao.efeito, order };

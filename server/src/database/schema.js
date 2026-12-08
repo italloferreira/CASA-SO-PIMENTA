@@ -402,6 +402,23 @@ export async function createTables() {
     ALTER TABLE orders ADD COLUMN IF NOT EXISTS payment_review_at TIMESTAMPTZ;
   `);
 
+  // Pedido cancelado (server/src/services/cancelamentoPedido.js e pixVencido.js).
+  //   cancelled_at / cancel_reason   quando e por quê (pix_vencido, pagamento_cancelado,
+  //                                  pagamento_estornado, cliente, admin); vazios nos cancelados antes desta versão
+  //   coupon_use_returned_at         o uso do cupom já voltou (coupons.times_used - 1): nunca devolve duas vezes
+  await pool.query(`
+    ALTER TABLE orders ADD COLUMN IF NOT EXISTS cancelled_at TIMESTAMPTZ;
+    ALTER TABLE orders ADD COLUMN IF NOT EXISTS cancel_reason TEXT;
+    ALTER TABLE orders ADD COLUMN IF NOT EXISTS coupon_use_returned_at TIMESTAMPTZ;
+  `);
+
+  // rotina do Pix vencido: acha rápido os pedidos pendentes no Pix pelo vencimento
+  try {
+    await pool.query(`CREATE INDEX IF NOT EXISTS idx_orders_pix_pendente ON orders(pix_expires_at) WHERE status = 'pending' AND payment_method = 'pix'`);
+  } catch (err) {
+    console.error('Aviso: erro ao criar índice do Pix vencido:', err.message);
+  }
+
   // consulta de status do pagamento (polling do Pix) acha o pedido pelo id do Mercado Pago
   try {
     await pool.query(`CREATE INDEX IF NOT EXISTS idx_orders_pix_order_id ON orders(pix_order_id) WHERE pix_order_id IS NOT NULL`);
