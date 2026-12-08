@@ -1,4 +1,4 @@
-import { MercadoPagoConfig, Payment } from 'mercadopago';
+import { MercadoPagoConfig, Payment, MercadoPagoError } from 'mercadopago';
 import crypto from 'crypto';
 
 /* =============================================
@@ -11,9 +11,17 @@ import crypto from 'crypto';
 
 const MP_API = 'https://api.mercadopago.com/v1';
 
-// tempo máximo de cada chamada à API de Orders (o SDK usa 10 s por tentativa nos pagamentos).
+// tempo máximo de cada chamada à API de Orders (os pagamentos usam OPCOES_SDK, abaixo).
 // Com limite, nenhuma chamada passa do tempo da trava de pagamento do pedido.
 const TIMEOUT_ORDERS_MS = 15000;
+
+/* Tempo e retentativas das chamadas do SDK (cartão). Sem isso, o SDK 3.6 espera até 60 s por
+   tentativa e faz até 4 tentativas (quase 4 minutos), bem mais que a trava de pagamento do pedido
+   (TRAVA_SEGUNDOS = 120 s no paymentController): uma segunda requisição pegaria a trava com a primeira
+   ainda no ar. Fica o mesmo orçamento do SDK 3.1: 10 s por tentativa, 2 tentativas, 2 s entre elas
+   (uns 22 s no pior caso; um 429 com Retry-After maior também espera só 2 s). Na retentativa o SDK
+   reenvia a MESMA chave de idempotência (os cabeçalhos são montados uma vez só). */
+const OPCOES_SDK = Object.freeze({ timeout: 10000, maxRetries: 1, initialDelay: 2000, maxDelay: 2000 });
 
 export function getAccessToken() {
   return process.env.NODE_ENV === 'production'
@@ -21,8 +29,9 @@ export function getAccessToken() {
     : process.env.MP_ACCESS_TOKEN_TEST;
 }
 
+// cliente novo a cada chamada: o SDK grava as requestOptions de uma chamada na configuração do cliente
 function clientePagamentos() {
-  return new Payment(new MercadoPagoConfig({ accessToken: getAccessToken() }));
+  return new Payment(new MercadoPagoConfig({ accessToken: getAccessToken(), options: { ...OPCOES_SDK } }));
 }
 
 /* Chamada à API de Orders. Resposta 2xx devolve o JSON; resposta de erro vira exceção com
@@ -131,12 +140,64 @@ export function chaveIdempotencia(tipo, id, parte) {
   return h.slice(0, 8) + '-' + h.slice(8, 12) + '-5' + h.slice(13, 16) + '-' + variante + h.slice(17, 20) + '-' + h.slice(20, 32);
 }
 
-/* true quando a chamada falhou SEM uma resposta definitiva do Mercado Pago: tempo esgotado,
-   rede, resposta ilegível, erro 5xx, 408 ou 409 (outra requisição com a mesma chave em andamento).
+/* true quando a chamada falhou SEM uma resposta definitiva do Mercado Pago: tempo esgotado ou
+   rede (no SDK 3.6, MPConnectionError com status 0), resposta ilegível, erro 5xx, 408, 409 ou 423
+   (outra requisição com a mesma chave em andamento) e 424 (falha interna do Mercado Pago).
    Nesses casos o pagamento pode ter sido criado. Erro 4xx com corpo é recusa: nada foi cobrado. */
+const STATUS_SEM_RESPOSTA_DEFINITIVA = [408, 409, 423, 424];
+
 export function erroSemRespostaDefinitiva(err) {
   const status = Number(err && err.status);
   if (!Number.isInteger(status) || status <= 0) return true;
   if (status >= 500) return true;
-  return status === 408 || status === 409;
+  return STATUS_SEM_RESPOSTA_DEFINITIVA.includes(status);
+}
+
+/* ---------------- erros do Mercado Pago em um formato só ----------------
+   O mesmo erro chega em dois formatos:
+   - SDK até a 3.2 (e simulações antigas): o corpo da resposta, com message, error (código, ex.:
+     "bad_request"), status e cause (lista de { code, description });
+   - SDK 3.3 em diante: MercadoPagoError (MPBadRequestError, MPConnectionError...), com message,
+     status (0 sem resposta), causes no lugar de cause, e error igual à mensagem. Sem "message" no
+     corpo, a mensagem vira o corpo inteiro em JSON (ou "HTTP <status>"), que não é texto para o cliente.
+   Erros da API de Orders (chamarOrders) trazem data (o corpo da resposta).
+   detalheErroMP devolve { status, codigo, descricao, mensagem, causa } igual nos dois formatos. */
+
+function texto(v) {
+  return typeof v === 'string' ? v.trim() : '';
+}
+
+// mensagem do erro, sem o JSON/"HTTP <status>" que o SDK 3.3+ usa quando o corpo não tem "message"
+function mensagemDoErro(err) {
+  const m = texto(err && err.message);
+  if (!m || !(err instanceof MercadoPagoError)) return m;
+  if (/^HTTP \d+$/.test(m)) return '';
+  if (m.charAt(0) === '{') {
+    try {
+      const corpo = JSON.parse(m);
+      return corpo && typeof corpo === 'object' ? texto(corpo.message) : m;
+    } catch {
+      return m;
+    }
+  }
+  return m;
+}
+
+export function detalheErroMP(err) {
+  const e = err || {};
+  const sdkNovo = e instanceof MercadoPagoError;
+  let causas = [];
+  if (Array.isArray(e.causes) && e.causes.length > 0) causas = e.causes;
+  else if (Array.isArray(e.cause)) causas = e.cause;
+  const causa = causas[0] && typeof causas[0] === 'object' ? causas[0] : null;
+  const status = Number(e.status);
+  return {
+    status: Number.isInteger(status) && status > 0 ? status : null,
+    // no SDK novo "error" é a própria mensagem: o código só vem da causa
+    codigo: (causa && causa.code !== undefined && causa.code !== null ? String(causa.code) : '') ||
+      (sdkNovo ? '' : texto(e.error)),
+    descricao: causa ? texto(causa.description) : '',
+    mensagem: mensagemDoErro(e),
+    causa
+  };
 }

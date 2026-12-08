@@ -186,8 +186,10 @@ CASA-SO-PIMENTA-E-COMMERCE/
 
 - **Nunca commite o arquivo `.env`** — utilize sempre `.env.example` como modelo
 - **Senhas hasheadas** com `bcryptjs` (salt 10) antes do armazenamento
-- **JWT** com `JWT_SECRET` forte e único em produção
-- **Cookies** com `secure: true`, `SameSite` adequado e `HttpOnly` em produção
+- **JWT** com `JWT_SECRET` forte e único em produção; **trocar a senha derruba todos os logins anteriores** (veja [Recuperação de senha e sessões](#recuperação-de-senha-e-sessões))
+- **Link de "esqueci a senha"** guardado só como hash (SHA-256), vale 1 hora e uma vez só
+- **Cookies** com `secure: true`, `SameSite` adequado e `HttpOnly` em produção (atributos por variável: [API no subdomínio](#api-no-subdomínio-apicasasopimentacombr))
+- **SDK do Mercado Pago** em versão fixa (`3.6.2`), com o webhook validado pela assinatura (`MP_WEBHOOK_SECRET`)
 - **Rate limiting** aplicado em rotas sensíveis
 - **Helmet** habilitado (XSS, HSTS, CSP e outros)
 - **CORS** restrito por `ALLOWED_ORIGINS`
@@ -253,6 +255,20 @@ Sem dados pessoais: endereços sem `?...` e `#...`, sem IP, sem navegador, sem t
 4. Opcional, depois: `upgrade-insecure-requests`, `includeSubDomains` no HSTS (só depois de conferir que todo subdomínio tem HTTPS) e `preload`.
 
 Os testes (`site/test/verify-seguranca-vercel.test.js`) valem para as duas formas da CSP. A barra de comentários da Vercel (`vercel.live`) só existe nos previews e deixa de funcionar com a CSP bloqueante; a loja não é afetada.
+
+### Recuperação de senha e sessões
+
+- **Link de "esqueci a senha":** o token do link (64 caracteres) não fica no banco; `password_resets.token_hash` guarda só o SHA-256 dele, e a busca é pelo hash. Quem lê o banco não consegue montar um link válido. O link vale 1 hora e uma vez só (dois envios ao mesmo tempo trocam a senha uma vez); trocar a senha invalida também os outros links ainda abertos do mesmo cliente.
+- **Trocar a senha derruba as sessões antigas:** o token de login (JWT de 7 dias) leva a versão das sessões do cliente (`sv`); a troca de senha soma 1 em `users.session_version` e todo login anterior, em qualquer aparelho, passa a receber `401` com `session_expired` (o site volta para o login). Token emitido antes desta versão vale como versão 0: **ninguém é deslogado no deploy**.
+- **Desempenho:** a versão de cada cliente fica guardada na memória da API por 30 s (uma consulta pela chave primária por cliente ativo). Com mais de uma instância da API no Render, as outras percebem a troca de senha em até 30 s. Banco fora do ar com token na requisição: `503` (não desloga ninguém).
+- **No deploy desta mudança:** links de recuperação enviados **antes** do deploy deixam de funcionar (eram em texto puro e são apagados no boot; valiam só 1 hora): quem clicar vê "Token inválido ou expirado." e pede outro. O boot cria as colunas sozinho (`server/src/database/schema.js`); se falhar, o deploy falha e a versão anterior continua no ar.
+- **Ainda não coberto:** trocar `ADMIN_PASSWORD` no Render não derruba as sessões do admin (o seed só regrava a senha), e usuário "desativado" pelo admin continua entrando. Para derrubar todos os logins de alguém na hora: `UPDATE users SET session_version = session_version + 1 WHERE email = '...';`.
+
+### SDK do Mercado Pago
+
+Versão fixa no `server/package.json` (sem `^`): hoje `3.6.2`, que corrige um path traversal em `Payment.get` (a consulta de status também só aceita ids no formato que o sistema gera). Antes de atualizar de novo, leia o changelog: entre a 3.1 e a 3.6 mudaram o formato dos erros (`causes` no lugar de `cause`; tratado em `detalheErroMP`, em `server/src/services/mercadoPago.js`), o validador do webhook (não põe mais o `data.id` em minúsculas; o sistema põe, como manda a documentação) e o tempo/retentativas padrão (60 s × 4 tentativas; o sistema fixa 10 s × 2, para caber na trava de 2 minutos do pedido). Os testes `server/test/api-pagamento-sdk.test.js` usam o SDK instalado de verdade (com o `fetch` simulado) e falham se algum desses pontos mudar.
+
+Depois do deploy, confira no log do Render se não aparece `Webhook: assinatura inválida` quando um Pix for pago.
 
 ---
 
@@ -440,6 +456,41 @@ Detalhes do schema: `server/src/database/schema.js`
 6. Configure chaves reais de `MP_*`, `SENDGRID_*` e `MELHOR_ENVIO_*`
 7. Start: `npm start` (em `server/`)
 8. `Procfile`: `web: node src/server.js`
+
+### API no subdomínio (`api.casasopimenta.com.br`)
+
+Hoje o site (`www.casasopimenta.com.br`) e a API (`casa-so-pimenta-api.onrender.com`) são **sites diferentes**: o navegador não manda o cookie de login (`csp_admin_token`, HttpOnly) da API nas chamadas do site, e por isso o site guarda o token no `localStorage`. Com a API em `api.casasopimenta.com.br`, os dois ficam no mesmo site e o cookie passa a funcionar. O servidor e a CSP do site já estão prontos; falta a parte do domínio, que é feita pelo dono nos painéis.
+
+**Etapa 1 — colocar a API no subdomínio (dono, nos painéis; o site continua igual):**
+
+1. **Render:** abra o serviço da API de produção (`casa-so-pimenta-api`) → *Settings* → *Custom Domains* → *Add Custom Domain* → digite `api.casasopimenta.com.br` → *Save*. O Render mostra o registro DNS a criar (um `CNAME` de `api` para `casa-so-pimenta-api.onrender.com`).
+2. **DNS** (onde o domínio é administrado: no Registro.br em *Domínios → casasopimenta.com.br → DNS → Editar zona*; ou na Vercel em *Domains → casasopimenta.com.br → DNS Records*, se os servidores DNS forem os da Vercel): crie o registro
+   - Tipo: `CNAME` · Nome: `api` · Valor: `casa-so-pimenta-api.onrender.com` (no Registro.br, com ponto no fim se o painel pedir) · TTL: o padrão.
+   Não mexa nos registros do `www` nem do domínio sem `www` (são do site na Vercel).
+3. **Esperar:** volte ao Render e clique em *Verify*. A propagação do DNS leva de minutos a algumas horas; depois o Render emite o certificado HTTPS sozinho (aparece *Certificate Issued*/*Verified*). Se o domínio tiver registros `CAA`, eles precisam permitir `letsencrypt.org` e `pki.goog`.
+4. **Conferir:** `https://api.casasopimenta.com.br/` deve responder `{"message":"API Casa Só Pimenta rodando!"}` com cadeado válido. O endereço `onrender.com` continua funcionando junto.
+5. **Variáveis do serviço no Render** (*Environment*):
+   - `ALLOWED_ORIGINS` = `https://www.casasopimenta.com.br,https://casasopimenta.com.br` (são os endereços do **site**, que não mudam; confira que estão lá);
+   - `COOKIE_DOMAIN`: **deixe vazio** (o cookie fica só em `api.casasopimenta.com.br`, que é o que o site chama). Só preencha (`casasopimenta.com.br`) se algum dia outro subdomínio precisar do login;
+   - `COOKIE_SAMESITE`: vazio (= `lax`). **Nunca** `none` em produção (o cookie iria em chamadas de qualquer site);
+   - `COOKIE_SECURE`: vazio (em produção é sempre `Secure`);
+   - `MP_NOTIFICATION_URL` e a URL do webhook no painel do Mercado Pago podem continuar no `onrender.com`; se quiser trocar, use `https://api.casasopimenta.com.br/api/payments/webhook` nos dois e mantenha o mesmo `MP_WEBHOOK_SECRET`.
+   Depois de salvar, o Render faz um deploy novo; no log aparece `Sessão: cookie de sessão: só no host da API, SameSite=lax, Secure=sim, HttpOnly` (e `AVISO: ...` se alguma variável estiver errada).
+
+**Etapa 2 — o site passa a usar o subdomínio (só depois da etapa 1 no ar, com o certificado emitido):**
+
+1. `site/assets/js/config.js`: `var API_PRODUCAO_URL = 'https://api.casasopimenta.com.br';`
+2. `vercel.json`: trocar o endereço da API em `report-uri` e `Reporting-Endpoints` (o teste confere com o `config.js`) e, se quiser, nos `rewrites` de `/catalogo`, `/sitemap.xml` e `/merchant-feed.xml`. **Manter** `https://casa-so-pimenta-api.onrender.com` no `connect-src` e no `img-src` por pelo menos uma semana (navegadores com o `config.js` antigo em cache).
+3. `npm test`, deploy do site e teste uma compra. Para voltar atrás, basta desfazer o `config.js` (a API responde nos dois endereços).
+4. A partir daqui, o login já grava o cookie no navegador e o site manda o cookie junto (as chamadas que precisam de login já usam `credentials: 'include'`). O token no `localStorage` continua sendo usado em paralelo.
+
+**Etapa 3 — tirar o token do `localStorage` (mudança separada, depois da etapa 2 estável):**
+
+- `login.js` deixa de guardar `data.token` (continua guardando nome/e-mail/papel, sem segredo, para o cabeçalho do site); os `getAuthHeaders()` deixam de mandar `Authorization` **na produção**. Durante 7 dias (validade do JWT), quem tiver token antigo no `localStorage` pode continuar mandando, para ninguém ser deslogado; depois, apague o campo.
+- **Previews e API de teste não ganham o cookie** (`*.vercel.app` é outro site): no ambiente `teste` o site continua mandando o `Authorization` (ou a API de teste precisa de um subdomínio próprio).
+- Saber se está logado: o JavaScript não lê o cookie (HttpOnly); use `GET /api/auth/me` (401 = deslogado) e trate `401`/`session_expired` em todas as páginas como logout (hoje a página "Minha conta" ainda mostra os dados guardados mesmo com a sessão vencida).
+- Sair: o `POST /api/auth/logout` apaga o cookie (o site já chama). A API continua aceitando o cabeçalho `Authorization`; se as duas formas vierem, vale o cookie.
+- Proteção contra CSRF com cookie: `SameSite=Lax`, CORS só com as origens do site e corpo JSON. Não coloque em `ALLOWED_ORIGINS` subdomínios que hospedem conteúdo de terceiros.
 
 ### Frontend (Estático)
 

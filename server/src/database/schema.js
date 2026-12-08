@@ -304,6 +304,21 @@ export async function createTables() {
     console.error('Aviso: tabela password_resets já existe ou não pôde ser criada:', err.message);
   }
 
+  /* Autenticação: senha e sessões.
+     - password_resets guarda só o hash (SHA-256) do token do link de "esqueci a senha", em
+       token_hash. A coluna token (texto puro, de antes) fica vazia nas linhas novas e as linhas
+       antigas são apagadas: link enviado antes desta versão deixa de valer (valia só 1 hora).
+     - users.session_version: versão das sessões do usuário. Vai dentro do token de login (sv);
+       trocar a senha soma 1 e todo token anterior deixa de valer. Começa em 0, que é o valor de um
+       token sem versão (emitido antes desta mudança): ninguém é deslogado no deploy.
+     Sem try/catch de propósito: sem essas colunas o login e a troca de senha não funcionam, então o
+     boot para com erro (no Render, o deploy falha e a versão anterior continua no ar). */
+  await pool.query(`ALTER TABLE password_resets ADD COLUMN IF NOT EXISTS token_hash TEXT`);
+  await pool.query(`ALTER TABLE password_resets ALTER COLUMN token DROP NOT NULL`);
+  await pool.query(`CREATE UNIQUE INDEX IF NOT EXISTS idx_password_resets_token_hash ON password_resets(token_hash)`);
+  await pool.query(`DELETE FROM password_resets WHERE token_hash IS NULL`);
+  await pool.query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS session_version INTEGER NOT NULL DEFAULT 0`);
+
   await pool.query(`
     CREATE TABLE IF NOT EXISTS settings (
       key TEXT PRIMARY KEY,

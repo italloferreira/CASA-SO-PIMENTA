@@ -11,6 +11,9 @@ process.env.JWT_SECRET = process.env.JWT_SECRET || 'segredo-de-teste';
 
 const { cloudinary } = await import('../src/config/cloudinary.js');
 const uploadRoutes = (await import('../src/routes/uploadRoutes.js')).default;
+// sem banco: a versão da sessão (authMiddleware) é simulada; todo usuário existe, na versão 0
+const { usarConsultaDeSessaoSimulada } = await import('../src/middlewares/authMiddleware.js');
+usarConsultaDeSessaoSimulada(async () => 0);
 
 const PARAMS_ESPERADOS = {
   folder: 'casa-so-pimenta',

@@ -3,7 +3,7 @@ import { pool } from '../database/connection.js';
 import crypto from 'crypto';
 import { calcularValorPagamento, buscarDescontoPixPercent } from '../utils/valorPagamento.js';
 import { formasDoCupom, identificarCliente, clienteJaUsouCupom, VALIDACAO_CUPOM_JA_USADO } from '../utils/cupom.js';
-import { mercadoPago, chaveIdempotencia, erroSemRespostaDefinitiva } from '../services/mercadoPago.js';
+import { mercadoPago, chaveIdempotencia, erroSemRespostaDefinitiva, detalheErroMP } from '../services/mercadoPago.js';
 
 export function getPublicKey() {
   return process.env.NODE_ENV === 'production'
@@ -128,9 +128,11 @@ async function valorParaCobrar(order, forma, cpf) {
   return { valor };
 }
 
-function traduzirErroMP(err) {
-  const data = err.cause?.[0] || err.data || {};
-  const raw = data.description || data.message || err.message || '';
+// mensagem para o cliente; igual com o erro no formato do SDK novo (causes) ou do antigo (cause)
+export function traduzirErroMP(err) {
+  const d = detalheErroMP(err);
+  const data = d.causa || (err && err.data) || {};
+  const raw = data.description || data.message || d.mensagem || '';
   const map = {
     'invalid users involved': 'Credenciais do Mercado Pago inválidas ou incompatíveis.',
     'el pago no puede ser aprobado': 'O pagamento não pôde ser aprovado.',
@@ -691,12 +693,8 @@ async function cobrarCartao(orderTravado, dados) {
 
 function respostaErroCartao(err) {
   console.error('Erro processCard:', err);
-  const cause = err.cause && err.cause[0] ? err.cause[0] : null;
-  if (cause) {
-    console.error('MP card error -> status:', err.status, '| code:', cause.code || err.error || '', '| description:', cause.description || '', '| message:', cause.message || '');
-  } else {
-    console.error('MP card error -> status:', err.status, '| error:', err.error || '', '| message:', err.message || '');
-  }
+  const d = detalheErroMP(err);
+  console.error('MP card error -> status:', err.status, '| code:', d.codigo, '| description:', d.descricao || (d.causa && d.causa.message) || '', '| message:', d.mensagem);
   if (err.chamadaMercadoPago && erroSemRespostaDefinitiva(err)) {
     return { status: Number(err.status) >= 500 ? Number(err.status) : 502, body: { message: MSG_SEM_RESPOSTA_CARTAO, error_code: 'payment_uncertain' } };
   }
@@ -874,7 +872,7 @@ function respostaErroPix(err) {
     return { status: Number(err.status) >= 500 ? Number(err.status) : 502, body: { message: MSG_SEM_RESPOSTA_PIX, error_code: 'payment_uncertain' } };
   }
   const data = err.data;
-  const message = data?.errors?.[0]?.message || data?.message || err.message || 'Erro ao gerar cobrança PIX.';
+  const message = data?.errors?.[0]?.message || data?.message || detalheErroMP(err).mensagem || 'Erro ao gerar cobrança PIX.';
   return { status: err.status || 500, body: { message } };
 }
 
@@ -890,6 +888,16 @@ export async function processPix(req, res) {
 
 /* ---------------- webhook ---------------- */
 
+/* data.id que entra na assinatura do aviso (x-signature). Pela documentação do Mercado Pago, o
+   data.id alfanumérico (order do Pix, ex.: ORD01JQ4S4KY8HWQ6NA5PXB65B3D3) entra em minúsculas; o
+   numérico (pagamento) não muda. O SDK até a 3.1 fazia isso sozinho; a partir da 3.2 usa o valor como
+   veio, e o aviso do Pix daria 401. Só a assinatura usa este valor: o id consultado é o original. */
+export function dataIdDaAssinatura(valor) {
+  const v = Array.isArray(valor) ? valor[0] : valor;
+  if (v === undefined || v === null) return undefined;
+  return String(v).toLowerCase();
+}
+
 export async function handleWebhook(req, res) {
   try {
     if (process.env.MP_WEBHOOK_SECRET) {
@@ -897,7 +905,7 @@ export async function handleWebhook(req, res) {
         WebhookSignatureValidator.validate({
           xSignature: req.headers['x-signature'],
           xRequestId: req.headers['x-request-id'],
-          dataId: req.query['data.id'],
+          dataId: dataIdDaAssinatura(req.query['data.id']),
           secret: process.env.MP_WEBHOOK_SECRET
         });
       } catch (err) {
@@ -943,8 +951,9 @@ export async function handleWebhook(req, res) {
 
 /* Ids de pagamento que o próprio sistema gera e guarda no pedido: pagamento de cartão da API de
    pagamentos (número) e order do Pix da API de Orders (letras e números, ex.:
-   ORD01JQ4S4KY8HWQ6NA5PXB65B3D3). O SDK 3.1.0 monta a URL com o id sem escapar (path traversal em
-   Payment.get, corrigido na 3.6.1), então só passam letras, números, "-" e "_": nada de "/", ".",
+   ORD01JQ4S4KY8HWQ6NA5PXB65B3D3). Até a 3.6.0 o SDK montava a URL com o id sem escapar (path traversal
+   em Payment.get, corrigido na 3.6.1; em uso: 3.6.2) e a API de Orders é chamada direto, então, como
+   segunda barreira, só passam letras, números, "-" e "_": nada de "/", ".",
    "%", "?", "#", "\" ou espaço, que permitiriam montar outro caminho. O prefixo "ORD" não é exigido
    porque a documentação do Mercado Pago não garante esse formato; quem garante que o id é de um
    pedido do próprio cliente é a consulta ao banco em getPaymentStatus.
