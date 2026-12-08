@@ -1,4 +1,5 @@
 import jwt from 'jsonwebtoken';
+import { COOKIE_SESSAO } from '../utils/cookieSessao.js';
 
 /* =============================================
    SESSÃO (token de login, JWT de 7 dias)
@@ -61,7 +62,7 @@ export function usarConsultaDeSessaoSimulada(consulta) {
 }
 
 function tokenDaRequisicao(req) {
-  if (req.cookies && req.cookies.csp_admin_token) return req.cookies.csp_admin_token;
+  if (req.cookies && req.cookies[COOKIE_SESSAO]) return req.cookies[COOKIE_SESSAO];
   const authHeader = req.headers.authorization;
   if (authHeader) {
     const parts = authHeader.split(' ');

@@ -7,6 +7,7 @@ import { forgotPasswordEmail } from '../utils/emailTemplates.js';
 import { getMailFrom } from '../utils/mailFrom.js';
 import { sendMail, isMailConfigured } from '../utils/mailer.js';
 import { esquecerSessao, versaoDaSessao } from '../middlewares/authMiddleware.js';
+import { gravarCookieSessao, apagarCookieSessao } from '../utils/cookieSessao.js';
 
 export async function register(req, res) {
   const { name, email, password, phone } = req.body;
@@ -109,12 +110,8 @@ function sendSession(res, user) {
     }
   );
 
-  res.cookie('csp_admin_token', token, {
-    httpOnly: true,
-    secure: process.env.NODE_ENV === 'production',
-    sameSite: 'lax',
-    maxAge: 7 * 24 * 60 * 60 * 1000
-  });
+  // atributos do cookie: COOKIE_DOMAIN, COOKIE_SAMESITE e COOKIE_SECURE (utils/cookieSessao.js)
+  gravarCookieSessao(res, token);
 
   res.json({
     token,
@@ -206,11 +203,7 @@ export async function googleLogin(req, res) {
 }
 
 export async function logout(req, res) {
-  res.clearCookie('csp_admin_token', {
-    httpOnly: true,
-    secure: process.env.NODE_ENV === 'production',
-    sameSite: 'lax'
-  });
+  apagarCookieSessao(res);
   res.json({ message: 'Sessão encerrada.' });
 }
 

@@ -31,6 +31,7 @@ import { seedDatabase } from './database/seed.js';
 import { pool } from './database/connection.js';
 import { copiarCatalogoSeVazio } from './database/copiarCatalogo.js';
 import { criarVerificadorDeOrigem } from './utils/origensPermitidas.js';
+import { configCookieSessao, resumoCookieSessao } from './utils/cookieSessao.js';
 
 dotenv.config();
 
@@ -163,6 +164,11 @@ async function start() {
   if (isProd && mpToken === process.env.MP_ACCESS_TOKEN_TEST) {
     console.warn('AVISO: MP_ACCESS_TOKEN e MP_ACCESS_TOKEN_TEST são idênticos. Configure credenciais de teste separadas.');
   }
+
+  // COOKIE_DOMAIN, COOKIE_SAMESITE e COOKIE_SECURE (utils/cookieSessao.js): confira no log do deploy
+  const cookieSessao = configCookieSessao();
+  cookieSessao.avisos.forEach((aviso) => console.warn('AVISO: ' + aviso));
+  console.log('Sessão: ' + resumoCookieSessao(cookieSessao.opcoes));
 
   try {
     if (process.env.NODE_ENV === 'production' || process.env.RUN_MIGRATIONS === 'true') {
