@@ -4,6 +4,7 @@ import { readFileSync } from 'fs';
 import path from 'path';
 import vm from 'vm';
 import { fileURLToPath } from 'url';
+import { instalarLinksEFotos } from './helpers/config-links.js';
 
 /* Carrossel de banners da home: proporção da caixa (CSS) e troca de slide por toque (home.js) */
 
@@ -76,6 +77,7 @@ function montarCarrossel(banners) {
   };
   ctx.window = ctx;
   vm.createContext(ctx);
+  instalarLinksEFotos(ctx);
   vm.runInContext(ler('assets/js/home.js'), ctx);
   onDomReady();
 

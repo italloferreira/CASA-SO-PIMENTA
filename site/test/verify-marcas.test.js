@@ -4,6 +4,7 @@ import { readFileSync, existsSync } from 'fs';
 import path from 'path';
 import vm from 'vm';
 import { fileURLToPath } from 'url';
+import { instalarLinksEFotos } from './helpers/config-links.js';
 
 /* "Marcas que você encontra aqui": lista em config.js, seção da home e página /marcas/.
    Nenhum teste aqui depende da API rodando (fetch simulado). */
@@ -160,6 +161,7 @@ function montarPagina(busca) {
   };
   ctx.window = ctx;
   vm.createContext(ctx);
+  instalarLinksEFotos(ctx);
   vm.runInContext(ler('assets/js/marca.js'), ctx);
   return {
     ctx, section, titulo, input, chamadas, carrinho, head, metas,
@@ -191,7 +193,8 @@ test('marca.js: marca conhecida busca na API pelo nome da marca e mostra os card
   assert.equal(contar(p.section.innerHTML, '<h3>'), 2);
   assert.ok(!p.section.innerHTML.includes('skeleton'));
   assert.ok(p.section.innerHTML.includes('href="/site/pages/produtos/detalhe/index.html?id=1"'));
-  assert.ok(p.section.innerHTML.includes('data-href="/site/pages/produtos/detalhe/index.html?id=1&categoria=conservas"'));
+  // o card inteiro leva ao mesmo endereço do link do nome (a categoria vem da API no detalhe)
+  assert.ok(p.section.innerHTML.includes('data-href="/site/pages/produtos/detalhe/index.html?id=1"'));
 });
 
 test('marca.js: SEO da página usa a marca (title, description, canonical, og:url)', async () => {

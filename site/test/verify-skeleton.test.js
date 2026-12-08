@@ -4,6 +4,7 @@ import { readFileSync } from 'fs';
 import path from 'path';
 import vm from 'vm';
 import { fileURLToPath } from 'url';
+import { instalarLinksEFotos } from './helpers/config-links.js';
 
 /* Skeleton Screen: estrutura (CSS/HTML) e comportamento dos scripts com fetch simulado.
    Nenhum teste aqui depende da API rodando. */
@@ -105,6 +106,7 @@ function executar(arquivo, ctx, { comoScript = false } = {}) {
   ctx.window = ctx;
   ctx.console = console;
   vm.createContext(ctx);
+  instalarLinksEFotos(ctx);
   vm.runInContext(codigo, ctx);
 }
 

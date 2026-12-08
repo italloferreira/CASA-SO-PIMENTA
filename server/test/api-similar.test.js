@@ -126,19 +126,31 @@ test('cada sugestão traz só os campos do card', async () => {
   const base = porCategoria('temperos')[0];
   const { body } = await get('/api/products/' + base.id + '/similar');
   for (const p of body.products) {
-    assert.deepEqual(Object.keys(p).sort(), ['category_name', 'category_slug', 'compare_price', 'id', 'image_url', 'name', 'price', 'stock']);
+    assert.deepEqual(Object.keys(p).sort(), ['category_name', 'category_slug', 'compare_price', 'id', 'image_url', 'name', 'price', 'slug', 'stock']);
   }
 });
 
-test('id inválido responde 400; produto inexistente responde 404', async () => {
-  for (const id of ['abc', '1.5', '-1', '1e3', '9999999999', '%20']) {
+test('id inválido responde 400; produto inexistente (id ou slug) responde 404', async () => {
+  // id maior que o INTEGER do Postgres e caracteres que não existem em slug
+  for (const id of ['1.5', '9999999999', '%20', 'a%2Fb', 'a b']) {
     const r = await get('/api/products/' + id + '/similar');
     assert.equal(r.status, 400, 'id "' + id + '" deveria ser 400 (veio ' + r.status + ')');
     assert.ok(r.body.message);
   }
-  const inexistente = await get('/api/products/999999999/similar');
-  assert.equal(inexistente.status, 404);
-  assert.match(inexistente.body.message, /não encontrado/);
+  for (const id of ['999999999', 'nao-existe-este-produto', '-1', '1e3']) {
+    const r = await get('/api/products/' + id + '/similar');
+    assert.equal(r.status, 404, '"' + id + '" deveria ser 404 (veio ' + r.status + ')');
+    assert.match(r.body.message, /não encontrado/);
+  }
+});
+
+test('semelhantes pelo slug: mesma resposta que pelo id', async () => {
+  const base = porCategoria('temperos')[0];
+  const porId = await get('/api/products/' + base.id + '/similar');
+  const porSlug = await get('/api/products/' + encodeURIComponent(base.slug) + '/similar');
+  assert.equal(porSlug.status, 200);
+  assert.deepEqual(porSlug.body, porId.body);
+  assert.ok(porSlug.body.products.every((p) => p.slug && p.id !== base.id), 'cada card traz o slug e nunca o próprio produto');
 });
 
 test('regressão: as rotas de produto existentes continuam iguais', async () => {
@@ -149,8 +161,25 @@ test('regressão: as rotas de produto existentes continuam iguais', async () => 
   assert.ok(Array.isArray(detalhe.body.images));
 
   assert.equal((await get('/api/products/999999999')).status, 404);
+  // id e slug inválidos não viram erro 500 do banco
+  assert.equal((await get('/api/products/9999999999')).status, 400);
+  assert.equal((await get('/api/products/a.b')).status, 400);
   const lista = await get('/api/products?limit=5');
   assert.equal(lista.status, 200);
   assert.equal(lista.body.products.length, 5);
   assert.equal((await get('/api/products/search?q=pimenta')).status, 200);
+});
+
+test('GET /api/products/:slug devolve o mesmo produto que pelo id (endereço /produto/<slug>)', async () => {
+  const base = catalogo.find((p) => p.images && p.images.length) || catalogo[0];
+  const porId = await get('/api/products/' + base.id);
+  const porSlug = await get('/api/products/' + encodeURIComponent(base.slug));
+  assert.equal(porSlug.status, 200);
+  assert.deepEqual(porSlug.body, porId.body);
+  assert.equal(porSlug.body.slug, base.slug);
+  assert.ok(Array.isArray(porSlug.body.images));
+
+  const inexistente = await get('/api/products/produto-que-nao-existe');
+  assert.equal(inexistente.status, 404);
+  assert.match(inexistente.body.message, /não encontrado/);
 });

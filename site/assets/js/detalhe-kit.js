@@ -11,9 +11,6 @@ function precoKit(valor) {
   return 'R$ ' + Number(valor).toFixed(2).replace('.', ',');
 }
 
-function linkDetalheKit(id) {
-  return '/site/pages/kits/detalhe/index.html?id=' + encodeURIComponent(id);
-}
 
 // "Orégano (50g)", "Azeite (1 un)"; sem quantidade cadastrada, só o nome
 function textoItemKit(item) {
@@ -36,8 +33,8 @@ var KITS_SEMELHANTES_VALIDADE = 5 * 60 * 1000;
 
 // alt vazio: o nome do kit já está escrito no card
 function cartaoKitSemelhante(k) {
-  return '<a class="semelhante-card" href="' + linkDetalheKit(k.id) + '">' +
-    '<img src="' + escHtml(imgUrl(k.image_url)) + '" alt="" loading="lazy" decoding="async">' +
+  return '<a class="semelhante-card" href="' + escHtml(linkKit(k)) + '">' +
+    '<img' + imgAtributos(k.image_url, 'semelhante') + ' alt="" loading="lazy" decoding="async">' +
     '<span class="semelhante-nome">' + escHtml(k.name) + '</span>' +
     '<span class="semelhante-preco">' + precoKit(k.price) + '</span>' +
     SELO_PACOTES_KIT +
@@ -56,10 +53,12 @@ function skeletonKitsSemelhantes(qtd) {
   return html;
 }
 
+/* kitId: id ou slug do kit. Devolve uma promessa: true se a API respondeu (com ou sem semelhantes),
+   false se falhou (a API antiga, por exemplo, só aceita o id). */
 function carregarKitsSemelhantes(kitId) {
   var secao = document.getElementById('produtos-semelhantes');
   var lista = document.getElementById('semelhantesLista');
-  if (!secao || !lista) return;
+  if (!secao || !lista) return Promise.resolve(true);
 
   function esconder() {
     secao.hidden = true;
@@ -72,7 +71,7 @@ function carregarKitsSemelhantes(kitId) {
 
   function renderizar(dados) {
     var kits = (respostaValida(dados) ? dados.kits : [])
-      .filter(function (k) { return kitValido(k) && String(k.id) !== String(kitId); });
+      .filter(function (k) { return kitValido(k) && String(k.id) !== String(kitId) && String(k.slug) !== String(kitId); });
 
     if (kits.length === 0) {
       esconder();
@@ -94,7 +93,7 @@ function carregarKitsSemelhantes(kitId) {
       var dadosCache = JSON.parse(cacheSalvo);
       if (respostaValida(dadosCache)) {
         renderizar(dadosCache);
-        return;
+        return Promise.resolve(true);
       }
     }
   } catch (e) { /* segue para o fetch */ }
@@ -102,7 +101,7 @@ function carregarKitsSemelhantes(kitId) {
   lista.innerHTML = skeletonKitsSemelhantes(4);
   secao.hidden = false;
 
-  fetch((window.API_BASE_URL || 'http://localhost:3333') + '/api/kits/' + encodeURIComponent(kitId) + '/similar?limit=8')
+  return fetch((window.API_BASE_URL || 'http://localhost:3333') + '/api/kits/' + encodeURIComponent(kitId) + '/similar?limit=8')
     .then(function (r) {
       // erro ou API sem o endpoint (deploy antigo): a seção apenas não aparece
       if (!r.ok) throw new Error('HTTP ' + r.status);
@@ -110,36 +109,98 @@ function carregarKitsSemelhantes(kitId) {
     })
     .then(function (dados) {
       renderizar(dados);
-      if (!respostaValida(dados)) return;
+      if (!respostaValida(dados)) return true;
       try {
         localStorage.setItem(chaveCache, JSON.stringify(dados));
         localStorage.setItem(chaveTempo, String(Date.now()));
       } catch (e) { /* sem espaço no localStorage: fica sem cache */ }
+      return true;
     })
-    .catch(esconder);
+    .catch(function () {
+      esconder();
+      return false;
+    });
+}
+
+/* ── Qual kit abrir ──
+   /kit/<slug> (endereço amigável, rewrite do vercel.json) ou o endereço antigo ?id=<id>, que continua valendo. */
+function chaveDoKit() {
+  var caminho = /^\/kit\/([^\/]+)\/?$/.exec(String((window.location && window.location.pathname) || ''));
+  if (caminho) {
+    try { return decodeURIComponent(caminho[1]); } catch (e) { return caminho[1]; }
+  }
+  return new URLSearchParams(window.location.search).get('id');
+}
+
+/* Busca o kit pelo id ou pelo slug. 404 = não existe.
+   Compatibilidade com a API anterior aos endereços amigáveis (o site pode ir ao ar antes da API): ela só
+   busca por id e responde erro para o slug; nesse caso o slug é procurado na lista de kits.
+   Depois que a API nova estiver no ar, esse caminho deixa de ser usado. */
+function buscarKit(chave) {
+  var API = window.API_BASE_URL || 'http://localhost:3333';
+  return fetch(API + '/api/kits/' + encodeURIComponent(chave))
+    .then(function (r) {
+      if (r.status === 404) throw new Error('kit-inexistente');
+      if (!r.ok) throw new Error('HTTP ' + r.status);
+      return r.json().then(function (kit) {
+        if (!kitValido(kit)) throw new Error('resposta inválida');
+        return kit;
+      });
+    })
+    .catch(function (erro) {
+      if (/^\d+$/.test(String(chave)) || (erro && erro.message === 'kit-inexistente')) throw erro;
+      return fetch(API + '/api/kits')
+        .then(function (r) {
+          if (!r.ok) throw erro;
+          return r.json();
+        })
+        .then(function (kits) {
+          var lista = Array.isArray(kits) ? kits : [];
+          for (var i = 0; i < lista.length; i++) {
+            if (lista[i] && lista[i].slug === chave && kitValido(lista[i])) return lista[i];
+          }
+          throw new Error('kit-inexistente');
+        });
+    });
+}
+
+// kit que não existe: a página avisa e pede ao Google para não guardar o endereço
+function kitNaoEncontrado(container) {
+  container.innerHTML = '<p class="erro-produto">Kit não encontrado.</p>';
+  var robots = document.head && document.head.querySelector ? document.head.querySelector('meta[name="robots"]') : null;
+  if (!robots && document.createElement && document.head) {
+    robots = document.createElement('meta');
+    robots.setAttribute('name', 'robots');
+    document.head.appendChild(robots);
+  }
+  if (robots) robots.setAttribute('content', 'noindex');
 }
 
 document.addEventListener('DOMContentLoaded', function () {
-  const params = new URLSearchParams(window.location.search);
-  const kitId = params.get('id');
+  const kitId = chaveDoKit(); // id ou slug
 
   const container = document.getElementById('produto-detalhe');
 
   if (!kitId) {
-    container.innerHTML = '<p class="erro-produto">Kit não encontrado.</p>';
+    kitNaoEncontrado(container);
     return;
   }
 
-  carregarKitsSemelhantes(kitId);
+  // em paralelo ao kit; se a API não aceitar o slug (API antiga), tenta de novo pelo id
+  var semelhantes = carregarKitsSemelhantes(kitId);
 
   function renderizarKit(kit) {
-    const imgSrc = imgUrl(kit.image_url);
     const itens = Array.isArray(kit.items) ? kit.items : [];
+
+    if (String(kit.id) !== String(kitId)) {
+      semelhantes.then(function (respondeu) { if (!respondeu) carregarKitsSemelhantes(kit.id); });
+    }
 
     if (window.aplicarSeoItem) {
       window.aplicarSeoItem({
         tipo: 'kit',
         id: kit.id,
+        slug: kit.slug,
         nome: kit.name,
         descricao: kit.description,
         preco: kit.price,
@@ -155,7 +216,7 @@ document.addEventListener('DOMContentLoaded', function () {
       <div class="produto-detalhe-card">
         <div class="produto-galeria">
           <div class="produto-detalhe-img">
-            <img id="produtoImagemPrincipal" src="${escHtml(imgSrc)}" alt="${escHtml(kit.name)}" decoding="async">
+            <img id="produtoImagemPrincipal"${imgAtributos(kit.image_url, 'detalhe')} alt="${escHtml(kit.name)}" decoding="async" fetchpriority="high">
           </div>
         </div>
 
@@ -211,7 +272,7 @@ document.addEventListener('DOMContentLoaded', function () {
       id: kit.id,
       nome: kit.name,
       valor: kit.price,
-      img: imgSrc,
+      img: imgUrl(kit.image_url, 'carrinho'),
       tipo: 'kit',
       estoque: !!kit.stock
     };
@@ -236,14 +297,8 @@ document.addEventListener('DOMContentLoaded', function () {
   } catch (e) { /* segue para o fetch */ }
 
   // até a resposta chegar, o container mostra o skeleton que já vem no HTML
-  fetch((window.API_BASE_URL || 'http://localhost:3333') + '/api/kits/' + encodeURIComponent(kitId))
-    .then(function (r) {
-      if (r.status === 404) throw new Error('kit-inexistente');
-      if (!r.ok) throw new Error('HTTP ' + r.status);
-      return r.json();
-    })
+  buscarKit(kitId)
     .then(function (kit) {
-      if (!kitValido(kit)) throw new Error('resposta inválida');
       try {
         localStorage.setItem(chaveCache, JSON.stringify(kit));
         localStorage.setItem(chaveTempo, String(tempoAgora));
@@ -251,9 +306,8 @@ document.addEventListener('DOMContentLoaded', function () {
       renderizarKit(kit);
     })
     .catch(function (erro) {
-      container.innerHTML = erro && erro.message === 'kit-inexistente'
-        ? '<p class="erro-produto">Kit não encontrado.</p>'
-        : '<p class="erro-produto">Não foi possível carregar o kit.</p>';
+      if (erro && erro.message === 'kit-inexistente') kitNaoEncontrado(container);
+      else container.innerHTML = '<p class="erro-produto">Não foi possível carregar o kit.</p>';
     });
 });
 

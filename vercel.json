@@ -1,9 +1,13 @@
 {
   "redirects": [
     { "source": "/", "destination": "/site/pages/index.html", "permanent": true },
-    { "source": "/site/pages/produtos/pimentas/index.html", "destination": "/site/pages/produtos/molhos/index.html", "permanent": true }
+    { "source": "/site/pages/produtos/pimentas/index.html", "destination": "/site/pages/produtos/molhos/index.html", "permanent": true },
+    { "source": "/produto/:slug/", "destination": "/produto/:slug", "permanent": true },
+    { "source": "/kit/:slug/", "destination": "/kit/:slug", "permanent": true }
   ],
   "rewrites": [
+    { "source": "/produto/:slug", "destination": "/site/pages/produtos/detalhe/index.html" },
+    { "source": "/kit/:slug", "destination": "/site/pages/kits/detalhe/index.html" },
     { "source": "/links", "destination": "/site/pages/links/index.html" },
     { "source": "/catalogo", "destination": "https://casa-so-pimenta-api.onrender.com/catalogo" },
     { "source": "/sitemap.xml", "destination": "https://casa-so-pimenta-api.onrender.com/api/sitemap.xml" },

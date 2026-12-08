@@ -3,13 +3,15 @@ import path from 'path';
 import { fileURLToPath } from 'url';
 import { pool } from '../database/connection.js';
 import { CATEGORIAS_GRANEL_100G } from '../utils/categorias.js';
+import { caminhoProduto, caminhoKit } from '../utils/enderecosSite.js';
 
 const SITE_URL = (process.env.SITE_URL || 'https://www.casasopimenta.com.br').replace(/\/$/, '');
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const pagesDir = path.resolve(__dirname, '../../../site/pages');
 
-// páginas fora do Google (privadas, de fluxo, redirecionamentos ou montadas por id/parâmetro)
+// páginas fora do Google (privadas, de fluxo, redirecionamentos ou montadas por id/parâmetro;
+// produtos e kits entram abaixo, um a um, pelo endereço amigável)
 // marcas/ só tem conteúdo com ?marca=; o Google chega em cada marca pelos links da home
 const EXCLUDED = /^(admin|checkout|conta|login|pedidos|404|produtos\/pimentas|produtos\/detalhe|kits\/detalhe|marcas)(\/|$)/;
 
@@ -46,18 +48,19 @@ export async function getSitemap(req, res) {
   });
 
   try {
+    // endereço amigável (/produto/<slug>, /kit/<slug>), o mesmo do canonical da página (seo.js)
     const products = await pool.query(`
-      SELECT id, updated_at FROM products WHERE is_active = 1 ORDER BY id
+      SELECT id, slug, updated_at FROM products WHERE is_active = 1 ORDER BY id
     `);
     products.rows.forEach(function (p) {
-      urls.push(urlEntry(SITE_URL + '/site/pages/produtos/detalhe/index.html?id=' + p.id, p.updated_at, '0.7'));
+      urls.push(urlEntry(SITE_URL + caminhoProduto(p), p.updated_at, '0.7'));
     });
 
     const kits = await pool.query(`
-      SELECT id, updated_at FROM kits WHERE is_active = 1 ORDER BY id
+      SELECT id, slug, updated_at FROM kits WHERE is_active = 1 ORDER BY id
     `);
     kits.rows.forEach(function (k) {
-      urls.push(urlEntry(SITE_URL + '/site/pages/kits/detalhe/index.html?id=' + k.id, k.updated_at, '0.7'));
+      urls.push(urlEntry(SITE_URL + caminhoKit(k), k.updated_at, '0.7'));
     });
   } catch (err) {
     console.error('Sitemap: erro ao buscar produtos/kits:', err.message);
@@ -144,7 +147,7 @@ export async function getMerchantFeed(req, res) {
   try {
     const products = await pool.query(`
       SELECT
-        p.id, p.name, p.description, p.price, p.compare_price, p.stock, p.image_url,
+        p.id, p.slug, p.name, p.description, p.price, p.compare_price, p.stock, p.image_url,
         c.name AS category_name,
         c.slug AS category_slug,
         COALESCE(
@@ -160,7 +163,7 @@ export async function getMerchantFeed(req, res) {
     `);
 
     const kits = await pool.query(`
-      SELECT id, name, description, price, stock, image_url
+      SELECT id, slug, name, description, price, stock, image_url
       FROM kits
       WHERE is_active = 1
       ORDER BY id
@@ -169,11 +172,12 @@ export async function getMerchantFeed(req, res) {
     const itens = products.rows.map(function (p) {
       const granel = CATEGORIAS_GRANEL_100G.indexOf(p.category_slug) !== -1;
       return {
-        // mesmo sku do JSON-LD da página (seo.js), para o Google casar o item com a página
+        // mesmo sku do JSON-LD da página (seo.js), para o Google casar o item com a página;
+        // o link é o endereço amigável, o mesmo do canonical da página
         id: 'P-' + p.id,
         nome: granel ? p.name + ' - 100g' : p.name,
         descricao: p.description,
-        link: SITE_URL + '/site/pages/produtos/detalhe/index.html?id=' + p.id,
+        link: SITE_URL + caminhoProduto(p),
         preco: p.price,
         precoPromo: p.compare_price,
         estoque: p.stock,
@@ -185,7 +189,7 @@ export async function getMerchantFeed(req, res) {
         id: 'KIT-' + k.id,
         nome: k.name,
         descricao: k.description,
-        link: SITE_URL + '/site/pages/kits/detalhe/index.html?id=' + k.id,
+        link: SITE_URL + caminhoKit(k),
         preco: k.price,
         precoPromo: null,
         estoque: k.stock,
