@@ -24,14 +24,21 @@ const usuarios = {};
 const pedidosCriados = [];
 let produto = null;
 
+// Cada requisição sai com um IP de teste diferente (faixa reservada para documentação): o limite
+// por IP da API (10 pedidos/min, 10 pagamentos/5 min) protege a loja, mas aqui só faria a suíte
+// esperar a janela virar (e falhar se outro arquivo de teste criar pedidos ao mesmo tempo).
+// A API confia em 1 proxy (trust proxy), então o IP do cliente vem do X-Forwarded-For.
+let ipsUsados = 0;
+const proximoIpDeTeste = () => '203.0.113.' + (ipsUsados++ % 250 + 1);
+
 async function chamar(metodo, caminho, corpo, quem) {
   for (let tentativa = 0; ; tentativa++) {
     const res = await fetch(API_BASE + caminho, {
       method: metodo,
-      headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + usuarios[quem].token },
+      headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + usuarios[quem].token, 'X-Forwarded-For': proximoIpDeTeste() },
       body: corpo === undefined ? undefined : JSON.stringify(corpo)
     });
-    // limites de requisição (pedido 10/min, pagamento 10/5min): espera a janela e tenta de novo
+    // rede de segurança (ex.: API que deixe de confiar no X-Forwarded-For): espera a janela do limite e tenta de novo
     if (res.status === 429 && tentativa < 2) {
       const espera = Math.min(Number(res.headers.get('ratelimit-reset')) || 30, 300);
       await sleep((espera + 1) * 1000);
