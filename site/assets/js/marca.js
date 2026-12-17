@@ -177,7 +177,7 @@
 
     var API_BASE = window.API_BASE_URL || 'http://localhost:3333';
     // marcas têm poucas dezenas de produtos: carrega todos de uma vez e a pesquisa filtra localmente
-    fetch(API_BASE + '/api/products?brand=' + encodeURIComponent(marca.nome) + '&limit=1000')
+    (typeof buscarCatalogo === 'function' ? buscarCatalogo : fetch)(API_BASE + '/api/products?brand=' + encodeURIComponent(marca.nome) + '&limit=1000')
       .then(function (r) {
         if (!r.ok) throw new Error('HTTP ' + r.status);
         return r.json();
@@ -188,7 +188,9 @@
         renderizar(filtrar(inputPesquisa ? inputPesquisa.value : ''));
       })
       .catch(function () {
-        section.innerHTML = '<p class="marca-mensagem">Não foi possível carregar os produtos.</p>';
+        section.innerHTML = typeof htmlTentarDeNovo === 'function'
+          ? htmlTentarDeNovo('Não foi possível carregar os produtos.')
+          : '<p class="marca-mensagem">Não foi possível carregar os produtos.</p>';
       });
   });
 })();

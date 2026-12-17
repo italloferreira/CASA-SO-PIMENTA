@@ -55,7 +55,7 @@ document.addEventListener('DOMContentLoaded', function () {
 
   // falha nos kits não trava a página: fica só com os produtos da categoria
   function buscarKitsDaLoja() {
-    return fetch(API_BASE + '/api/kits?active=true')
+    return (typeof buscarCatalogo === 'function' ? buscarCatalogo : fetch)(API_BASE + '/api/kits?active=true')
       .then(function (r) {
         if (!r.ok) throw new Error('HTTP ' + r.status);
         return r.json();
@@ -185,7 +185,7 @@ document.addEventListener('DOMContentLoaded', function () {
       produtosSection.innerHTML = skeletonCartoes(8, 'Carregando produtos...');
     }
 
-    esperarKits(fetch(API_BASE + '/api/products?category=' + encodeURIComponent(categoria) + '&limit=20&offset=' + todosProdutos.length)
+    esperarKits((typeof buscarCatalogo === 'function' ? buscarCatalogo : fetch)(API_BASE + '/api/products?category=' + encodeURIComponent(categoria) + '&limit=20&offset=' + todosProdutos.length)
       .then(function (r) {
         if (!r.ok) throw new Error('HTTP ' + r.status);
         return r.json();
@@ -204,7 +204,9 @@ document.addEventListener('DOMContentLoaded', function () {
         if (todosProdutos.length === 0 && !termoAtual) {
           // página de kits: se só os produtos falharem, os kits da loja continuam na tela
           if (kitsDaLoja.length > 0) renderizarProdutos([]);
-          else produtosSection.innerHTML = '<p>Não foi possível carregar os produtos.</p>';
+          else produtosSection.innerHTML = typeof htmlTentarDeNovo === 'function'
+            ? htmlTentarDeNovo('Não foi possível carregar os produtos.')
+            : '<p>Não foi possível carregar os produtos.</p>';
         }
         loading = false;
         // sem recriar a sentinela: visível, ela dispararia o observer na hora e
@@ -251,7 +253,7 @@ document.addEventListener('DOMContentLoaded', function () {
     }
 
     // senão, busca no servidor os produtos desta categoria que ainda não foram carregados
-    esperarKits(fetch(API_BASE + '/api/products/search?q=' + encodeURIComponent(termoAtual) + '&category=' + encodeURIComponent(categoria))
+    esperarKits((typeof buscarCatalogo === 'function' ? buscarCatalogo : fetch)(API_BASE + '/api/products/search?q=' + encodeURIComponent(termoAtual) + '&category=' + encodeURIComponent(categoria))
       .then(function (r) {
         if (!r.ok) throw new Error('HTTP ' + r.status);
         return r.json();

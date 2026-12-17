@@ -125,7 +125,7 @@ if (document.body) {
 }
 
 (function () {
-  fetch(API + '/api/settings')
+  (typeof buscarCatalogo === 'function' ? buscarCatalogo : fetch)(API + '/api/settings')
     .then(function (r) { return r.json(); })
     .then(function (data) {
       if (data.settings) {

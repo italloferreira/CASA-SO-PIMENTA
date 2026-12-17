@@ -38,7 +38,8 @@ test('FASE 4: detalhe-kit.js usa decoding="async" na imagem', () => {
 
 test('FASE 4: site-settings.js nao faz fetch em loop e ainda aplica configuracoes', async () => {
   const src = readUtf(path.join(SITE_DIR, 'assets/js/site-settings.js'));
-  const fetches = src.match(/fetch\(/g) || [];
+  // fetch(...) ou (typeof buscarCatalogo === 'function' ? buscarCatalogo : fetch)(...) — novas tentativas enquanto a API acorda
+  const fetches = src.match(/fetch\)?\(/g) || [];
   assert.equal(fetches.length, 1, 'site-settings.js deve fazer exatamente 1 fetch (a chamada inicial)');
   // verifica que aplica a logica de settings
   assert.ok(/applySettings/.test(src), 'deve ter a funcao applySettings');

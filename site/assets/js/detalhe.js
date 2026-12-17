@@ -92,7 +92,7 @@ function carregarSemelhantes(produtoId) {
   lista.innerHTML = skeletonSemelhantes(4);
   secao.hidden = false;
 
-  return fetch((window.API_BASE_URL || 'http://localhost:3333') + '/api/products/' + encodeURIComponent(produtoId) + '/similar?limit=8')
+  return (typeof buscarCatalogo === 'function' ? buscarCatalogo : fetch)((window.API_BASE_URL || 'http://localhost:3333') + '/api/products/' + encodeURIComponent(produtoId) + '/similar?limit=8')
     .then(function (r) {
       // erro ou API sem o endpoint (deploy antigo): a seção apenas não aparece
       if (!r.ok) throw new Error('HTTP ' + r.status);
@@ -133,7 +133,7 @@ function produtoValido(produto) {
    Depois que a API nova estiver no ar, esse caminho deixa de ser usado. */
 function buscarProduto(chave) {
   var API = window.API_BASE_URL || 'http://localhost:3333';
-  return fetch(API + '/api/products/' + encodeURIComponent(chave))
+  return (typeof buscarCatalogo === 'function' ? buscarCatalogo : fetch)(API + '/api/products/' + encodeURIComponent(chave))
     .then(function (r) {
       if (r.status === 404) throw new Error('produto-inexistente');
       if (!r.ok) throw new Error('HTTP ' + r.status);
@@ -144,7 +144,7 @@ function buscarProduto(chave) {
     })
     .catch(function (erro) {
       if (/^\d+$/.test(String(chave)) || (erro && erro.message === 'produto-inexistente')) throw erro;
-      return fetch(API + '/api/products?limit=1000')
+      return (typeof buscarCatalogo === 'function' ? buscarCatalogo : fetch)(API + '/api/products?limit=1000')
         .then(function (r) {
           if (!r.ok) throw erro;
           return r.json();
@@ -343,7 +343,9 @@ document.addEventListener('DOMContentLoaded', function () {
     })
     .catch(function (erro) {
       if (erro && erro.message === 'produto-inexistente') produtoNaoEncontrado(container);
-      else container.innerHTML = '<p class="erro-produto">Não foi possível carregar o produto.</p>';
+      else container.innerHTML = typeof htmlTentarDeNovo === 'function'
+        ? htmlTentarDeNovo('Não foi possível carregar o produto.')
+        : '<p class="erro-produto">Não foi possível carregar o produto.</p>';
     });
 });
 

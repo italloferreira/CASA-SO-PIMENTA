@@ -37,25 +37,57 @@ function renderProductCard(prod) {
     '</div>';
 }
 
-function carregarDados(chave, url, callback) {
-  var cacheStr = localStorage.getItem(chave);
-  var tempoStr = localStorage.getItem(chave + '_tempo');
-  if (cacheStr && tempoStr && (Date.now() - Number(tempoStr) < 5 * 60 * 1000)) {
-    callback(JSON.parse(cacheStr));
-    return;
+/* Catálogo da home com "mostra o que tem e atualiza":
+   - cache com menos de 5 minutos: mostra e não pede nada;
+   - cache mais antigo (até 7 dias): mostra na hora (a loja nunca abre vazia para quem já visitou) e
+     pede a versão nova; se mudou, desenha de novo. O preço que vale é sempre o do servidor no checkout;
+   - sem cache: pede à API (buscarCatalogo tenta de novo enquanto ela acorda) e, se nada der certo,
+     callback(null) troca o skeleton pela mensagem de erro.
+   Resposta de erro nunca vai para o cache. */
+var CACHE_FRESCO_MS = 5 * 60 * 1000;
+var CACHE_MAXIMO_MS = 7 * 24 * 60 * 60 * 1000;
+
+function buscarDaApi(url) {
+  return typeof buscarCatalogo === 'function' ? buscarCatalogo(url) : fetch(url);
+}
+
+function lerCacheHome(chave) {
+  try {
+    var texto = localStorage.getItem(chave);
+    var tempo = Number(localStorage.getItem(chave + '_tempo'));
+    if (!texto || !tempo) return null;
+    var idade = Date.now() - tempo;
+    if (idade < 0 || idade > CACHE_MAXIMO_MS) return null;
+    return { texto: texto, dados: JSON.parse(texto), fresco: idade < CACHE_FRESCO_MS };
+  } catch (e) {
+    return null; // cache corrompido: busca de novo
   }
-  fetch(url)
+}
+
+function carregarDados(chave, url, callback) {
+  var cache = lerCacheHome(chave);
+  if (cache) {
+    callback(cache.dados);
+    if (cache.fresco) return;
+  }
+  buscarDaApi(url)
     .then(function (r) {
       // resposta de erro não vai para o cache: cairia no fallback por 5 minutos
       if (!r.ok) throw new Error('HTTP ' + r.status);
       return r.json();
     })
     .then(function (dados) {
-      localStorage.setItem(chave, JSON.stringify(dados));
-      localStorage.setItem(chave + '_tempo', String(Date.now()));
-      callback(dados);
+      var texto = JSON.stringify(dados);
+      try {
+        localStorage.setItem(chave, texto);
+        localStorage.setItem(chave + '_tempo', String(Date.now()));
+      } catch (e) { /* sem espaço no localStorage: fica sem cache */ }
+      if (!cache || cache.texto !== texto) callback(dados);
     })
-    .catch(function () { callback(null); });
+    .catch(function () {
+      // com cache na tela, ele continua lá; sem cache, mostra o erro
+      if (!cache) callback(null);
+    });
 }
 
 // renderFn também recebe null em caso de erro, para trocar o skeleton pelo fallback
@@ -217,6 +249,11 @@ document.addEventListener('DOMContentLoaded', function () {
   var kitsWrapper = cartoesSection ? cartoesSection.parentElement : null;
 
   function renderizarKits(kits) {
+    if (kits === null && typeof htmlTentarDeNovo === 'function') {
+      // a API não respondeu nem depois das novas tentativas: erro de verdade, não "em breve"
+      cartoesSection.innerHTML = htmlTentarDeNovo('Não foi possível carregar os produtos agora.');
+      return;
+    }
     if (!kits || kits.length === 0) {
       cartoesSection.innerHTML = '<p class="fallback-msg">Produtos em breve</p>';
       return;
