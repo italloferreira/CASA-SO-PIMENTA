@@ -1,6 +1,13 @@
 import { pool } from '../database/connection.js';
 import { rankearSemelhantes } from '../utils/similarity.js';
 import { idOuSlug } from '../utils/idOuSlug.js';
+import { normalizarSlugInformado, donoDoSlug, registrarTrocaDeSlug, buscarComHistorico } from '../utils/slugs.js';
+
+const ID_PRODUTO = /^\d{1,9}$/;
+
+function mensagemSlugEmUso(dono) {
+  return 'Esse endereço já é usado pelo produto "' + dono.name + '". Escolha outro.';
+}
 
 // Marca = trecho depois do último " - " do nome ("Conserva 100g - Nativa Alimentos").
 // Aceita o traço colado na marca ("180g -Nativa") e en/em dash; nome sem traço não tem marca.
@@ -92,17 +99,19 @@ export async function getProductById(req, res) {
       return res.status(400).json({ message: 'Produto inválido.' });
     }
 
-    const result = await pool.query(`
-      SELECT
-        products.*,
-        categories.name AS category_name,
-        categories.slug AS category_slug
-      FROM products
-      LEFT JOIN categories ON categories.id = products.category_id
-      WHERE products.${chave.campo} = $1
-    `, [chave.valor]);
-
-    const product = result.rows[0];
+    // endereço antigo (trocado no admin) continua achando o produto; a resposta traz o slug atual
+    const product = await buscarComHistorico('produto', chave, async function (campo, valor) {
+      const result = await pool.query(`
+        SELECT
+          products.*,
+          categories.name AS category_name,
+          categories.slug AS category_slug
+        FROM products
+        LEFT JOIN categories ON categories.id = products.category_id
+        WHERE products.${campo} = $1
+      `, [valor]);
+      return result.rows[0];
+    });
 
     if (!product) {
       return res.status(404).json({
@@ -138,17 +147,18 @@ export async function getSimilarProducts(req, res) {
 
     const limite = Math.min(Math.max(parseInt(req.query.limit) || 8, 1), 12);
 
-    const baseResult = await pool.query(`
-      SELECT
-        products.id, products.name, products.price, products.compare_price, products.category_id,
-        categories.name AS category_name,
-        categories.slug AS category_slug
-      FROM products
-      LEFT JOIN categories ON categories.id = products.category_id
-      WHERE products.${chave.campo} = $1
-    `, [chave.valor]);
-
-    const base = baseResult.rows[0];
+    const base = await buscarComHistorico('produto', chave, async function (campo, valor) {
+      const baseResult = await pool.query(`
+        SELECT
+          products.id, products.name, products.price, products.compare_price, products.category_id,
+          categories.name AS category_name,
+          categories.slug AS category_slug
+        FROM products
+        LEFT JOIN categories ON categories.id = products.category_id
+        WHERE products.${campo} = $1
+      `, [valor]);
+      return baseResult.rows[0];
+    });
 
     if (!base) {
       return res.status(404).json({ message: 'Produto não encontrado.' });
@@ -194,10 +204,17 @@ export async function createProduct(req, res) {
       is_featured
     } = req.body;
 
-    if (!name || !slug || price === undefined) {
+    const slugFinal = normalizarSlugInformado(slug, 'produto');
+
+    if (!name || !slugFinal || price === undefined) {
       return res.status(400).json({
         message: 'Nome, slug e preço são obrigatórios.'
       });
+    }
+
+    const donoCriacao = await donoDoSlug(pool, 'produto', slugFinal, null);
+    if (donoCriacao) {
+      return res.status(409).json({ message: mensagemSlugEmUso(donoCriacao) });
     }
 
     const imageList = Array.isArray(images) ? images.filter(Boolean) : [];
@@ -217,7 +234,7 @@ export async function createProduct(req, res) {
       `, [
         category_id || null,
         name,
-        slug,
+        slugFinal,
         description || null,
         ingredients || null,
         Number(price),
@@ -231,6 +248,9 @@ export async function createProduct(req, res) {
 
       const productId = result.rows[0].id;
 
+      // o endereço agora é deste produto: sai do histórico de endereços antigos de outro produto
+      await registrarTrocaDeSlug(client, 'produto', productId, null, slugFinal);
+
       for (let i = 0; i < imageList.length; i++) {
         await client.query(`
           INSERT INTO product_images (product_id, image_url, position)
@@ -242,6 +262,7 @@ export async function createProduct(req, res) {
 
       res.status(201).json({
         id: productId,
+        slug: slugFinal,
         message: 'Produto criado com sucesso.'
       });
     } catch (err) {
@@ -251,6 +272,9 @@ export async function createProduct(req, res) {
       client.release();
     }
   } catch (err) {
+    if (err.code === '23505') {
+      return res.status(409).json({ message: 'Esse endereço já é usado por outro produto. Escolha outro.' });
+    }
     console.error('Erro ao criar produto:', err);
     res.status(500).json({ message: 'Erro ao criar produto.' });
   }
@@ -276,14 +300,37 @@ export async function updateProduct(req, res) {
       is_featured
     } = req.body;
 
+    if (!ID_PRODUTO.test(String(id))) {
+      return res.status(404).json({ message: 'Produto não encontrado.' });
+    }
+
     const imageList = Array.isArray(images) ? images.filter(Boolean) : null;
     const coverUrl = imageList !== null && imageList.length > 0
       ? imageList[0]
       : (imageList !== null ? null : (image_url || null));
 
+    const slugInformado = normalizarSlugInformado(slug, 'produto');
+
     const client = await pool.connect();
     try {
       await client.query('BEGIN');
+
+      // endereço atual: sem slug informado, continua o mesmo; trocado, o antigo vai para o histórico
+      const atual = await client.query('SELECT slug FROM products WHERE id = $1 FOR UPDATE', [Number(id)]);
+      if (!atual.rows[0]) {
+        await client.query('ROLLBACK');
+        return res.status(404).json({ message: 'Produto não encontrado.' });
+      }
+      const slugAntigo = atual.rows[0].slug;
+      const slugFinal = slugInformado || slugAntigo;
+
+      if (slugFinal !== slugAntigo) {
+        const dono = await donoDoSlug(client, 'produto', slugFinal, Number(id));
+        if (dono) {
+          await client.query('ROLLBACK');
+          return res.status(409).json({ message: mensagemSlugEmUso(dono) });
+        }
+      }
 
       const result = await client.query(`
         UPDATE products
@@ -305,7 +352,7 @@ export async function updateProduct(req, res) {
       `, [
         category_id || null,
         name,
-        slug,
+        slugFinal,
         description || null,
         ingredients || null,
         Number(price),
@@ -315,8 +362,12 @@ export async function updateProduct(req, res) {
         coverUrl,
         is_active ? 1 : 0,
         is_featured ? 1 : 0,
-        id
+        Number(id)
       ]);
+
+      if (slugFinal !== slugAntigo) {
+        await registrarTrocaDeSlug(client, 'produto', Number(id), slugAntigo, slugFinal);
+      }
 
       if (result.rowCount === 0) {
         await client.query('ROLLBACK');
@@ -339,7 +390,8 @@ export async function updateProduct(req, res) {
       await client.query('COMMIT');
 
       res.json({
-        message: 'Produto atualizado com sucesso.'
+        message: 'Produto atualizado com sucesso.',
+        slug: slugFinal
       });
     } catch (err) {
       await client.query('ROLLBACK');
@@ -348,6 +400,9 @@ export async function updateProduct(req, res) {
       client.release();
     }
   } catch (err) {
+    if (err.code === '23505') {
+      return res.status(409).json({ message: 'Esse endereço já é usado por outro produto. Escolha outro.' });
+    }
     console.error('Erro ao atualizar produto:', err);
     res.status(500).json({ message: 'Erro ao atualizar produto.' });
   }

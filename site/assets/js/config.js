@@ -266,6 +266,28 @@ function linkKit(kit) {
   return caminhoDetalhe('kit', kit, window.ROTAS_AMIGAVEIS);
 }
 
+/* Endereço antigo na barra do navegador: o admin trocou o endereço do produto/kit e alguém abriu o link
+   antigo (anúncio, story, Google). A API acha o item pelo histórico de endereços e a barra passa a mostrar
+   o endereço atual, sem recarregar a página: quem copiar ou compartilhar já leva o novo. O canonical
+   (seo.js) também aponta para o atual. Só age nos endereços amigáveis (/produto/..., /kit/...). */
+function atualizarEnderecoNaBarra(tipo, item) {
+  try {
+    if (!item || !window.history || typeof window.history.replaceState !== 'function') return false;
+    var prefixo = tipo === 'kit' ? '/kit/' : '/produto/';
+    var caminho = String((window.location && window.location.pathname) || '');
+    if (caminho.indexOf(prefixo) !== 0) return false;
+    var novo = caminhoDetalhe(tipo, item, window.ROTAS_AMIGAVEIS);
+    if (novo.indexOf(prefixo) !== 0) return false; // sem slug limpo: deixa como está
+    var atual = caminho.replace(/\/+$/, '');
+    try { atual = decodeURIComponent(atual); } catch (e) { /* mantém como veio */ }
+    if (atual === novo) return false;
+    window.history.replaceState(window.history.state, '', novo + (window.location.search || '') + (window.location.hash || ''));
+    return true;
+  } catch (e) {
+    return false;
+  }
+}
+
 /* ===== Fotos no tamanho de cada lugar (Cloudinary) =====
    As fotos de produtos, kits e banners ficam no Cloudinary (https://res.cloudinary.com/<conta>/image/upload/...).
    Em vez da foto original (até 2 MB), o site pede a largura de cada lugar:

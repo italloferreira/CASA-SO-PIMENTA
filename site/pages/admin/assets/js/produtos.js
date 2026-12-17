@@ -126,6 +126,8 @@ function openDrawer(product) {
     document.getElementById('productId').value = product.id;
     document.getElementById('prodName').value = product.name || '';
     document.getElementById('prodSlug').value = product.slug || '';
+    // produto existente: trocar o nome não muda o endereço (só editando o campo)
+    document.getElementById('prodSlug').dataset.autofilled = 'false';
     document.getElementById('prodCategory').value = product.category_id || '';
     document.getElementById('prodPrice').value = product.price || '';
     document.getElementById('prodComparePrice').value = product.compare_price || '';
@@ -143,6 +145,7 @@ function openDrawer(product) {
   } else {
     document.getElementById('productForm').reset();
     document.getElementById('productId').value = '';
+    delete document.getElementById('prodSlug').dataset.autofilled;
     productImages = [];
     document.getElementById('prodImageUrl').value = '';
     renderImagePreview();

@@ -474,6 +474,23 @@ export async function createTables() {
     console.error('Aviso: tabela integrations já existe ou não pôde ser criada:', err.message);
   }
 
+  // endereços antigos de produtos e kits: /produto/<slug antigo> e /kit/<slug antigo> continuam
+  // levando ao item depois que o admin troca o endereço (utils/slugs.js). Sem chave estrangeira:
+  // item apagado faz o endereço antigo responder "não encontrado", como qualquer endereço inexistente.
+  try {
+    await pool.query(`
+      CREATE TABLE IF NOT EXISTS slugs_antigos (
+        tipo TEXT NOT NULL CHECK (tipo IN ('produto', 'kit')),
+        slug TEXT NOT NULL,
+        item_id INTEGER NOT NULL,
+        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+        PRIMARY KEY (tipo, slug)
+      );
+    `);
+  } catch (err) {
+    console.error('Aviso: tabela slugs_antigos já existe ou não pôde ser criada:', err.message);
+  }
+
   try {
     await pool.query(`CREATE INDEX IF NOT EXISTS idx_orders_status ON orders(status)`);
     await pool.query(`CREATE INDEX IF NOT EXISTS idx_orders_user_id ON orders(user_id)`);

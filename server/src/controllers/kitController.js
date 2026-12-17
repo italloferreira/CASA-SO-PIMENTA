@@ -1,6 +1,9 @@
 import { pool } from '../database/connection.js';
 import { rankearKitsSemelhantes } from '../utils/similarity.js';
 import { idOuSlug } from '../utils/idOuSlug.js';
+import {
+  gerarSlug, normalizarSlugInformado, donoDoSlug, registrarTrocaDeSlug, buscarComHistorico
+} from '../utils/slugs.js';
 
 export async function listKits(req, res) {
   const { active } = req.query;
@@ -43,11 +46,11 @@ export async function getKitById(req, res) {
     return res.status(400).json({ message: 'Kit inválido.' });
   }
 
-  const kitResult = await pool.query(`
-    SELECT * FROM kits WHERE ${chave.campo} = $1
-  `, [chave.valor]);
-
-  const kit = kitResult.rows[0];
+  // endereço antigo (trocado no admin) continua achando o kit; a resposta traz o slug atual
+  const kit = await buscarComHistorico('kit', chave, async function (campo, valor) {
+    const r = await pool.query(`SELECT * FROM kits WHERE ${campo} = $1`, [valor]);
+    return r.rows[0];
+  });
 
   if (!kit) {
     return res.status(404).json({
@@ -80,11 +83,10 @@ export async function getSimilarKits(req, res) {
 
     const limite = Math.min(Math.max(parseInt(req.query.limit) || 8, 1), 12);
 
-    const baseResult = await pool.query(`
-      SELECT id, name, price FROM kits WHERE ${chave.campo} = $1
-    `, [chave.valor]);
-
-    const base = baseResult.rows[0];
+    const base = await buscarComHistorico('kit', chave, async function (campo, valor) {
+      const r = await pool.query(`SELECT id, name, price FROM kits WHERE ${campo} = $1`, [valor]);
+      return r.rows[0];
+    });
 
     if (!base) {
       return res.status(404).json({ message: 'Kit não encontrado.' });
@@ -106,15 +108,13 @@ export async function getSimilarKits(req, res) {
 // "Kit Churrasco Completo" -> "kit-churrasco-completo" (minúsculas, sem acentos, só letras, números e hífens).
 // Slug só de dígitos seria lido como id pela API: ganha o prefixo "kit-".
 export function slugDoNome(nome) {
-  const slug = String(nome || '')
-    .toLowerCase()
-    .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
-    .replace(/[^a-z0-9]+/g, '-')
-    .replace(/(^-+|-+$)/g, '')
-    .slice(0, 80)
-    .replace(/-+$/, '');
-  if (!slug) return 'kit';
-  return /^\d+$/.test(slug) ? 'kit-' + slug : slug;
+  return gerarSlug(nome, 'kit');
+}
+
+const ID_KIT = /^\d{1,9}$/;
+
+function mensagemSlugEmUso(dono) {
+  return 'Esse endereço já é usado pelo kit "' + dono.name + '". Escolha outro.';
 }
 
 // primeiro slug livre entre "base", "base-2", "base-3"...
@@ -151,26 +151,48 @@ export async function createKit(req, res) {
 
   const finalActive = active !== undefined ? active : (is_active !== undefined ? is_active : true);
 
-  function inserir(slugFinal) {
-    return pool.query(`
-      INSERT INTO kits (name, slug, description, price, stock, image_url, is_active, is_featured)
-      VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
-      RETURNING id
-    `, [
-      name,
-      slugFinal,
-      description || null,
-      Number(price),
-      stock === true || stock === 1 || stock === '1' || stock === 'true',
-      image_url || null,
-      finalActive ? 1 : 0,
-      is_featured ? 1 : 0
-    ]);
+  async function inserir(slugFinal) {
+    const client = await pool.connect();
+    try {
+      await client.query('BEGIN');
+      const r = await client.query(`
+        INSERT INTO kits (name, slug, description, price, stock, image_url, is_active, is_featured)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+        RETURNING id, slug
+      `, [
+        name,
+        slugFinal,
+        description || null,
+        Number(price),
+        stock === true || stock === 1 || stock === '1' || stock === 'true',
+        image_url || null,
+        finalActive ? 1 : 0,
+        is_featured ? 1 : 0
+      ]);
+      // o endereço agora é deste kit: sai do histórico de endereços antigos de outro kit
+      await registrarTrocaDeSlug(client, 'kit', r.rows[0].id, null, slugFinal);
+      await client.query('COMMIT');
+      return r;
+    } catch (err) {
+      await client.query('ROLLBACK').catch(function () {});
+      throw err;
+    } finally {
+      client.release();
+    }
   }
 
+  const slugInformado = normalizarSlugInformado(slug, 'kit');
+
   let result;
-  if (slug) {
-    result = await inserir(slug);
+  if (slugInformado) {
+    const dono = await donoDoSlug(pool, 'kit', slugInformado, null);
+    if (dono) return res.status(409).json({ message: mensagemSlugEmUso(dono) });
+    try {
+      result = await inserir(slugInformado);
+    } catch (err) {
+      if (err.code !== '23505') throw err;
+      return res.status(409).json({ message: 'Esse endereço já é usado por outro kit. Escolha outro.' });
+    }
   } else {
     // sem slug informado, vem do nome (endereço /kit/<slug> do site)
     const slugGerado = await slugLivreDeKit(slugDoNome(name));
@@ -185,10 +207,13 @@ export async function createKit(req, res) {
 
   res.status(201).json({
     id: result.rows[0].id,
+    slug: result.rows[0].slug,
     message: 'Kit criado com sucesso.'
   });
 }
 
+/* PUT /api/kits/:id — o endereço (slug) só muda quando vem preenchido; trocar o nome não muda o
+   endereço. O endereço antigo vai para o histórico e continua levando ao kit. */
 export async function updateKit(req, res) {
   const { id } = req.params;
 
@@ -208,42 +233,78 @@ export async function updateKit(req, res) {
     return res.status(400).json({ message: 'Nome é obrigatório.' });
   }
 
-  const finalActive = active !== undefined ? active : (is_active !== undefined ? is_active : true);
-
-  const result = await pool.query(`
-    UPDATE kits
-    SET
-      name = $1,
-      slug = COALESCE(NULLIF($2, ''), slug),
-      description = $3,
-      price = $4,
-      stock = $5,
-      image_url = $6,
-      is_active = $7,
-      is_featured = $8,
-      updated_at = CURRENT_TIMESTAMP
-    WHERE id = $9
-  `, [
-    name,
-    slug || '',
-    description || null,
-    Number(price),
-    stock === true || stock === 1 || stock === '1' || stock === 'true',
-    image_url || null,
-    finalActive ? 1 : 0,
-    is_featured ? 1 : 0,
-    id
-  ]);
-
-  if (result.rowCount === 0) {
-    return res.status(404).json({
-      message: 'Kit não encontrado.'
-    });
+  if (!ID_KIT.test(String(id))) {
+    return res.status(404).json({ message: 'Kit não encontrado.' });
   }
 
-  res.json({
-    message: 'Kit atualizado com sucesso.'
-  });
+  const finalActive = active !== undefined ? active : (is_active !== undefined ? is_active : true);
+  const slugInformado = normalizarSlugInformado(slug, 'kit');
+
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+
+    const atual = await client.query('SELECT slug FROM kits WHERE id = $1 FOR UPDATE', [Number(id)]);
+    if (!atual.rows[0]) {
+      await client.query('ROLLBACK');
+      return res.status(404).json({ message: 'Kit não encontrado.' });
+    }
+
+    const slugAntigo = atual.rows[0].slug;
+    const slugFinal = slugInformado || slugAntigo;
+
+    if (slugFinal !== slugAntigo) {
+      const dono = await donoDoSlug(client, 'kit', slugFinal, Number(id));
+      if (dono) {
+        await client.query('ROLLBACK');
+        return res.status(409).json({ message: mensagemSlugEmUso(dono) });
+      }
+    }
+
+    await client.query(`
+      UPDATE kits
+      SET
+        name = $1,
+        slug = $2,
+        description = $3,
+        price = $4,
+        stock = $5,
+        image_url = $6,
+        is_active = $7,
+        is_featured = $8,
+        updated_at = CURRENT_TIMESTAMP
+      WHERE id = $9
+    `, [
+      name,
+      slugFinal,
+      description || null,
+      Number(price),
+      stock === true || stock === 1 || stock === '1' || stock === 'true',
+      image_url || null,
+      finalActive ? 1 : 0,
+      is_featured ? 1 : 0,
+      Number(id)
+    ]);
+
+    if (slugFinal !== slugAntigo) {
+      await registrarTrocaDeSlug(client, 'kit', Number(id), slugAntigo, slugFinal);
+    }
+
+    await client.query('COMMIT');
+
+    res.json({
+      message: 'Kit atualizado com sucesso.',
+      slug: slugFinal
+    });
+  } catch (err) {
+    await client.query('ROLLBACK').catch(function () {});
+    if (err.code === '23505') {
+      return res.status(409).json({ message: 'Esse endereço já é usado por outro kit. Escolha outro.' });
+    }
+    throw err;
+  } finally {
+    client.release();
+  }
 }
 
 export async function addKitItem(req, res) {

@@ -108,6 +108,13 @@
           <input type="text" class="form-input" id="kitName" required>
         </div>
 
+        <div class="form-group">
+          <label class="form-label" for="kitSlug">Endereço do kit no site</label>
+          <input type="text" class="form-input" id="kitSlug" maxlength="80" autocomplete="off" spellcheck="false" placeholder="Em branco, é gerado a partir do nome">
+          <span class="form-hint" id="kitSlugPrevia">casasopimenta.com.br/kit/…</span>
+          <span class="form-hint" id="kitSlugHint">Trocar o nome não muda o endereço. Se você trocar o endereço, o link antigo continua funcionando e leva ao novo.</span>
+        </div>
+
         <div class="form-row">
           <div class="form-group">
             <label class="form-label" for="kitPrice">Preço do kit (R$) *</label>

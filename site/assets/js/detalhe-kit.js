@@ -196,6 +196,8 @@ document.addEventListener('DOMContentLoaded', function () {
       semelhantes.then(function (respondeu) { if (!respondeu) carregarKitsSemelhantes(kit.id); });
     }
 
+    if (typeof atualizarEnderecoNaBarra === 'function') atualizarEnderecoNaBarra('kit', kit);
+
     if (window.aplicarSeoItem) {
       window.aplicarSeoItem({
         tipo: 'kit',

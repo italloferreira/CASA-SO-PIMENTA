@@ -195,6 +195,8 @@ document.addEventListener('DOMContentLoaded', function () {
       semelhantes.then(function (respondeu) { if (!respondeu) carregarSemelhantes(produto.id); });
     }
 
+    if (typeof atualizarEnderecoNaBarra === 'function') atualizarEnderecoNaBarra('produto', produto);
+
     if (window.aplicarSeoItem) {
       window.aplicarSeoItem({
         tipo: 'produto',

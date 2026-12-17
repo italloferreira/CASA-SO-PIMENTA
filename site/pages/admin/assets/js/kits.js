@@ -73,6 +73,30 @@ function renderKits() {
 }
 
 /* --- Drawer --- */
+/* --- Endereço do kit (/kit/<slug>) ---
+   Mesmo formato do servidor (utils/slugs.js): minúsculas, sem acento, só letras, números e hífens;
+   só dígitos ganha "kit-". Kit novo: o endereço acompanha o nome até o admin editar o campo.
+   Kit existente: o endereço nunca muda sozinho (links de anúncios e do Google continuam iguais). */
+function slugDoKit(texto) {
+  var slug = String(texto || '')
+    .toLowerCase()
+    .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/(^-+|-+$)/g, '')
+    .slice(0, 80)
+    .replace(/-+$/, '');
+  if (!slug) return '';
+  return /^\d+$/.test(slug) ? 'kit-' + slug : slug;
+}
+
+function atualizarPreviaSlug() {
+  var campo = document.getElementById('kitSlug');
+  var previa = document.getElementById('kitSlugPrevia');
+  if (!campo || !previa) return;
+  var slug = slugDoKit(campo.value) || slugDoKit(document.getElementById('kitName').value);
+  previa.textContent = 'casasopimenta.com.br/kit/' + (slug || '…');
+}
+
 function openDrawer(kit) {
   document.getElementById('drawerOverlay').classList.add('active');
   document.getElementById('drawer').classList.add('active');
@@ -82,6 +106,8 @@ function openDrawer(kit) {
   if (kit) {
     document.getElementById('kitId').value = kit.id;
     document.getElementById('kitName').value = kit.name || '';
+    document.getElementById('kitSlug').value = kit.slug || '';
+    document.getElementById('kitSlug').dataset.autofilled = 'false';
     document.getElementById('kitPrice').value = kit.price || '';
     document.getElementById('kitStock').checked = !!kit.stock;
     document.getElementById('kitDescription').value = kit.description || '';
@@ -102,6 +128,8 @@ function openDrawer(kit) {
   } else {
     document.getElementById('kitForm').reset();
     document.getElementById('kitId').value = '';
+    document.getElementById('kitSlug').value = '';
+    delete document.getElementById('kitSlug').dataset.autofilled;
     document.getElementById('kitImageUrl').value = '';
     document.getElementById('kitImagePreview').style.display = 'none';
     document.getElementById('kitActive').checked = true;
@@ -109,7 +137,26 @@ function openDrawer(kit) {
     kitItems = [];
     renderKitItems();
   }
+  atualizarPreviaSlug();
 }
+
+document.addEventListener('DOMContentLoaded', function () {
+  var nome = document.getElementById('kitName');
+  var slug = document.getElementById('kitSlug');
+  nome.addEventListener('input', function () {
+    if (slug.dataset.autofilled !== 'false') slug.value = slugDoKit(nome.value);
+    atualizarPreviaSlug();
+  });
+  slug.addEventListener('input', function () {
+    slug.dataset.autofilled = 'false';
+    atualizarPreviaSlug();
+  });
+  // ao sair do campo, mostra o endereço no formato que vai ser salvo
+  slug.addEventListener('blur', function () {
+    if (slug.value.trim()) slug.value = slugDoKit(slug.value);
+    atualizarPreviaSlug();
+  });
+});
 
 function closeDrawer() {
   document.getElementById('drawerOverlay').classList.remove('active');
@@ -196,6 +243,14 @@ document.addEventListener('DOMContentLoaded', function () {
       active: document.getElementById('kitActive').checked
     };
 
+    // kit existente: manda o endereço do campo (vazio = continua o atual).
+    // Kit novo: só manda se o admin editou; senão o servidor gera do nome (e desempata repetidos com -2, -3).
+    var campoSlug = document.getElementById('kitSlug');
+    var slugDigitado = slugDoKit(campoSlug.value);
+    if (id || campoSlug.dataset.autofilled === 'false') {
+      payload.slug = slugDigitado;
+    }
+
     if (!payload.name || !payload.price) {
       showToast('Preencha nome e preço.', 'error');
       return;
@@ -229,7 +284,7 @@ document.addEventListener('DOMContentLoaded', function () {
       closeDrawer();
       await loadKits();
     } catch (err) {
-      showToast('Erro ao salvar kit.', 'error');
+      showToast((err && err.message) || 'Erro ao salvar kit.', 'error');
     } finally {
       btn.textContent = 'Salvar';
       btn.disabled = false;
