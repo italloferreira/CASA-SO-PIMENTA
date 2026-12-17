@@ -303,20 +303,25 @@
     }
 
     if (pedido.delivery_type === 'delivery' && pedido.tracking_code) {
-      var linkHtml = pedido.tracking_url
-        ? '<a href="' + pedido.tracking_url + '" target="_blank" rel="noopener" style="color:var(--cor-vermelho-primario);text-decoration:underline;">' + pedido.tracking_code + '</a>'
-        : '<strong>' + pedido.tracking_code + '</strong>';
+      // link de rastreio só http(s); código e serviço sempre escapados
+      var urlRastreio = /^https?:\/\//i.test(String(pedido.tracking_url || '')) ? pedido.tracking_url : '';
+      var linkHtml = urlRastreio
+        ? '<a href="' + esc(urlRastreio) + '" target="_blank" rel="noopener" style="color:var(--cor-vermelho-primario);text-decoration:underline;">' + esc(pedido.tracking_code) + '</a>'
+        : '<strong>' + esc(pedido.tracking_code) + '</strong>';
       html += '<div class="info-item full">' +
         '<label>Código de Rastreamento</label>' +
         '<p style="font-size:18px;">' + linkHtml + '</p>' +
-        (pedido.shipping_service ? '<p style="font-size:12px;color:var(--cor-cinza-texto-secundario);">Serviço: ' + pedido.shipping_service + '</p>' : '') +
+        (pedido.shipping_service ? '<p style="font-size:12px;color:var(--cor-cinza-texto-secundario);">Serviço: ' + esc(pedido.shipping_service) + '</p>' : '') +
       '</div>';
     }
 
     html += '</div></div>';
 
-    /* Botão cancelar */
-    if (pedido.status === 'pending' || pedido.status === 'confirmed') {
+    /* Botão cancelar (visitante: pelo WhatsApp/contato da loja, sem login não há como cancelar online) */
+    if (pedido.visitante && (pedido.status === 'pending' || pedido.status === 'confirmed')) {
+      html += '<p style="text-align:center;margin-top:24px;font-size:14px;color:var(--cor-cinza-texto-secundario);">' +
+        'Precisa cancelar ou mudar algo? Fale com a loja pelo WhatsApp informando o pedido #' + esc(pedido.id) + '.</p>';
+    } else if (pedido.status === 'pending' || pedido.status === 'confirmed') {
       html += '<div style="text-align:center;margin-top:24px;">' +
         '<button class="btn-cancelar" id="btnCancelarPedido" data-pedido-id="' + pedido.id + '">Cancelar Pedido</button>' +
       '</div>';
@@ -337,17 +342,28 @@
       return;
     }
 
+    // compra sem conta: link do e-mail / da confirmação com a chave do pedido depois do "#"
+    var chave = chaveDoLink();
+    if (chave) {
+      ajustarPaginaVisitante();
+    }
+
     var user = getUser();
-    if (!user) {
-      conteudo.innerHTML = '<div class="pedidos-vazio"><h2>Faça login</h2><p>Você precisa estar logado para ver os detalhes do pedido.</p><a href="/site/pages/login/index.html?redirect=pedidos/detalhe/index.html?id=' + pedidoId + '">Fazer login</a></div>';
+    if (!chave && !user) {
+      conteudo.innerHTML = '<div class="pedidos-vazio"><h2>Faça login</h2><p>Você precisa estar logado para ver os detalhes do pedido.</p>' +
+        '<p style="font-size:14px;">Comprou sem cadastro? Abra o link "Acompanhar pedido" do e-mail de confirmação.</p>' +
+        '<a href="/site/pages/login/index.html?redirect=pedidos/detalhe/index.html?id=' + encodeURIComponent(pedidoId) + '">Fazer login</a></div>';
       return;
     }
 
     // até a resposta chegar, o conteúdo mostra o skeleton que já vem no HTML
-    fetch(API + '/api/orders/my/' + pedidoId, {
-      headers: Object.assign({ 'Content-Type': 'application/json' }, getAuthHeaders()),
-      credentials: 'include'
-    })
+    var pedidoPromessa = chave
+      ? fetch(API + '/api/orders/acompanhar/' + encodeURIComponent(pedidoId), { headers: { 'X-Chave-Pedido': chave }, cache: 'no-store' })
+      : fetch(API + '/api/orders/my/' + encodeURIComponent(pedidoId), {
+        headers: Object.assign({ 'Content-Type': 'application/json' }, getAuthHeaders()),
+        credentials: 'include'
+      });
+    pedidoPromessa
       .then(function (r) {
         if (!r.ok) throw new Error('Pedido não encontrado.');
         return r.json();
@@ -365,8 +381,28 @@
         }
       })
       .catch(function () {
-        conteudo.innerHTML = '<div class="pedidos-vazio"><h2>Pedido não encontrado</h2><p>Não foi possível carregar os detalhes deste pedido.</p><a href="/site/pages/pedidos/index.html">Voltar para Meus Pedidos</a></div>';
+        conteudo.innerHTML = chave
+          ? '<div class="pedidos-vazio"><h2>Pedido não encontrado</h2><p>Este link não abre nenhum pedido. Confira se copiou o link inteiro do e-mail de confirmação.</p><a href="/site/pages/index.html">Voltar para a loja</a></div>'
+          : '<div class="pedidos-vazio"><h2>Pedido não encontrado</h2><p>Não foi possível carregar os detalhes deste pedido.</p><a href="/site/pages/pedidos/index.html">Voltar para Meus Pedidos</a></div>';
       });
+  }
+
+  /* chave do pedido de visitante: /site/pages/pedidos/detalhe/index.html?id=<id>#chave=<chave>
+     (depois do "#": o navegador não manda para servidor nenhum; a API recebe no cabeçalho X-Chave-Pedido) */
+  function chaveDoLink() {
+    var m = /(?:^#|&)chave=([A-Za-z0-9_-]{43})(?:&|$)/.exec(String(window.location.hash || ''));
+    return m ? m[1] : '';
+  }
+
+  // visitante não tem "Meus pedidos": os links de voltar levam à loja
+  function ajustarPaginaVisitante() {
+    var links = document.querySelectorAll('a[href="/site/pages/pedidos/index.html"]');
+    for (var i = 0; i < links.length; i++) {
+      if (links[i].classList.contains('btn-voltar')) {
+        links[i].setAttribute('href', '/site/pages/index.html');
+        links[i].innerHTML = '&larr; Voltar para a loja';
+      }
+    }
   }
 
   document.addEventListener('DOMContentLoaded', function () {

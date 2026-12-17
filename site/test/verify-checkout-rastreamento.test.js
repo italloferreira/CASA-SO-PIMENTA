@@ -111,7 +111,7 @@ function montarCheckout({
     fetch(url, opcoes) {
       const corpo = opcoes && opcoes.body ? JSON.parse(opcoes.body) : null;
       const chave = Object.keys(tabela).find((k) => url.endsWith(k));
-      chamadas.push({ url, chave, corpo });
+      chamadas.push({ url, chave, corpo, cabecalhos: Object.assign({}, opcoes && opcoes.headers) });
       let r = chave ? tabela[chave] : {};
       if (typeof r === 'function') r = r(corpo, chamadas.filter((c) => c.chave === chave).length);
       const status = r && r.__status ? r.__status : 200;
@@ -178,10 +178,11 @@ test('begin_checkout: uma vez ao abrir o checkout, com os itens do carrinho', ()
   assert.deepEqual(t.eventos, [['begin_checkout', { itens: [MOLHO, KIT] }]]);
 });
 
-test('begin_checkout: não sai sem login (a página manda para o login), com carrinho vazio, nem quebra sem o rastreamento.js', () => {
+test('begin_checkout: visitante também dispara (compra sem conta); carrinho vazio não; sem o rastreamento.js não quebra', () => {
   const semLogin = montarCheckout({ logado: false });
   semLogin.abrirPagina();
-  assert.equal(semLogin.eventos.length, 0);
+  assert.equal(semLogin.eventos.length, 1, 'visitante compra sem conta: o início do checkout conta');
+  assert.equal(semLogin.eventos[0][0], 'begin_checkout');
 
   const vazio = montarCheckout({ carrinho: [] });
   vazio.abrirPagina();
@@ -394,4 +395,69 @@ test('integração: sem consentimento (recusado), a compra não sai para nenhuma
   assert.equal(t.ctx.dataLayer, undefined);
   assert.equal(t.scripts.length, 0);
   assert.equal(t.armazenamento.csp_rastreamento_pedidos_v1, undefined);
+});
+
+/* ── Compra sem conta (visitante) ── */
+
+const CHAVE = 'k'.repeat(43);
+const comChave = (corpo) => ({ success: true, order: { id: ++proximoPedido, total: corpo.total, access_key: CHAVE } });
+
+test('visitante: o checkout abre sem mandar para o login, com os campos liberados e o link "Já tem conta? Entrar"', () => {
+  const t = montarCheckout({ logado: false });
+  t.abrirPagina();
+  assert.equal(t.ctx.location.href, '/site/pages/checkout/index.html', 'não redireciona');
+  for (const id of ['inputNome', 'inputEmail', 'inputTelefone']) assert.equal(t.el(id).readOnly, false, id);
+  assert.match(t.el('bemVindoBanner').innerHTML, /Comprando sem cadastro/);
+  assert.match(t.el('bemVindoBanner').innerHTML, /href="\/site\/pages\/login\/index\.html\?redirect=checkout"/);
+  assert.equal(t.el('btnEditarDados').style.display, 'none');
+  assert.ok(!t.chamadas.some((c) => c.chave === '/api/auth/profile'), 'visitante não busca perfil');
+});
+
+test('visitante: Pix e consulta do status vão com a chave do pedido (sem login); a confirmação mostra o link de acompanhar', async () => {
+  const t = montarCheckout({ logado: false, respostas: { '/api/orders': comChave } });
+  t.abrirPagina();
+  t.escolher('pix');
+  await t.pagarPix();
+  const pix = t.chamadas.find((c) => c.chave === '/api/payments/process-pix');
+  assert.ok(pix, 'gerou o Pix');
+  assert.equal(pix.cabecalhos['X-Chave-Pedido'], CHAVE);
+  assert.equal(pix.cabecalhos.Authorization, undefined);
+  await t.polling();
+  const status = t.chamadas.find((c) => c.chave === '/api/payments/status/pix1');
+  assert.equal(status.cabecalhos['X-Chave-Pedido'], CHAVE);
+  assert.match(t.el('linkAcompanharPedido').href, new RegExp('/site/pages/pedidos/detalhe/index\\.html\\?id=\\d+#chave=' + CHAVE + '$'));
+  assert.match(t.el('textoAcompanharPedido').textContent, /sem precisar de cadastro/);
+  assert.equal(t.el('confirmacaoAcompanhar').style.display, '');
+});
+
+test('visitante: cartão vai com a chave do pedido', async () => {
+  const t = montarCheckout({ logado: false, respostas: { '/api/orders': comChave } });
+  t.abrirPagina();
+  t.escolher('cartao');
+  await t.pagarCartao();
+  const cartao = t.chamadas.find((c) => c.chave === '/api/payments/process-card');
+  assert.ok(cartao, 'pagou com cartão');
+  assert.equal(cartao.cabecalhos['X-Chave-Pedido'], CHAVE);
+});
+
+test('visitante: validar cupom manda e-mail e telefone (regra de 1 uso por pessoa)', async () => {
+  const t = montarCheckout({ logado: false });
+  t.abrirPagina();
+  await t.aplicarCupom('pix10');
+  const v = t.chamadas.find((c) => c.chave === '/api/coupons/validate');
+  assert.equal(v.corpo.email, CLIENTE.email);
+  assert.equal(v.corpo.phone, CLIENTE.telefone);
+  assert.equal(v.cabecalhos.Authorization, undefined);
+});
+
+test('cliente logado: continua como antes (login no cabeçalho, sem chave de pedido)', async () => {
+  const t = montarCheckout();
+  t.abrirPagina();
+  t.escolher('pix');
+  await t.pagarPix();
+  const pix = t.chamadas.find((c) => c.chave === '/api/payments/process-pix');
+  assert.equal(pix.cabecalhos.Authorization, 'Bearer tk');
+  assert.equal(pix.cabecalhos['X-Chave-Pedido'], undefined);
+  assert.match(t.el('linkAcompanharPedido').href, /^\/site\/pages\/pedidos\/detalhe\/index\.html\?id=\d+$/, 'sem chave: a página usa o login');
+  assert.match(t.el('textoAcompanharPedido').textContent, /Meus pedidos/);
 });

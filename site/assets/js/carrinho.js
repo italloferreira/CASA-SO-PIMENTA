@@ -148,20 +148,12 @@ if (abrirCarrinho) {
     carrinhoOverlay.classList.add('ativo');
     document.body.style.overflow = 'hidden';
 
-    if (!getDadosUsuario()) {
-      var rodape = document.getElementById('carrinhoRodape');
-      if (rodape) rodape.style.display = 'none';
-      document.getElementById('produtoCarrinho').innerHTML =
-        '<div class="carrinho-login-aviso">' +
-          '<p>Faça login para acessar seu carrinho.</p>' +
-          '<a href="/site/pages/login/index.html" class="btn-carrinho-login">Entrar / Cadastrar</a>' +
-        '</div>';
-    } else {
-      var rodape = document.getElementById('carrinhoRodape');
-      if (rodape) rodape.style.display = '';
-      renderizarCarrinho();
-      carregarDisponibilidade(function () { renderizarCarrinho(); });
-    }
+    // compra sem conta: o carrinho abre para todo mundo (total e frete antes de qualquer cadastro)
+    var rodape = document.getElementById('carrinhoRodape');
+    if (rodape) rodape.style.display = '';
+    montarFreteDoCarrinho();
+    renderizarCarrinho();
+    carregarDisponibilidade(function () { renderizarCarrinho(); });
   });
 }
 
@@ -202,13 +194,7 @@ function finalizarPedido() {
     atualizarBadgeCarrinho();
   }
 
-  const usuario = getDadosUsuario();
-
-  if (!usuario) {
-    window.location.href = '/site/pages/login/index.html?redirect=checkout';
-    return;
-  }
-
+  // compra sem conta: o checkout aceita visitante (quem tem conta pode entrar por lá)
   window.location.href = '/site/pages/checkout/index.html';
 }
 
@@ -334,7 +320,151 @@ window.renderizarCarrinho = function () {
 
   produtoCarrinho.innerHTML = html;
   totalCarrinho.textContent = 'R$ ' + totalGeral.toFixed(2).replace('.', ',');
+  carrinhoMudouParaOFrete();
 };
+
+/* ── Frete pelo CEP no carrinho (compra sem conta) ──
+   O cliente vê o frete antes de criar conta ou ir ao checkout. O bloco é montado aqui (e não no HTML das
+   42 páginas que têm a gaveta do carrinho). O CEP fica guardado no aparelho (csp_cep) e o checkout já
+   começa com ele. Mudou o carrinho com o frete na tela: calcula de novo (o peso mudou). */
+var CHAVE_CEP = 'csp_cep';
+var freteCarrinho = { assinatura: '', timer: null, pedido: 0 };
+
+function formatarCepDigitado(valor) {
+  return String(valor || '').replace(/\D/g, '').slice(0, 8).replace(/(\d{5})(\d)/, '$1-$2');
+}
+
+function moeda(valor) {
+  return 'R$ ' + Number(valor).toFixed(2).replace('.', ',');
+}
+
+function instalarEstiloFrete() {
+  if (document.getElementById('estilo-frete-carrinho')) return;
+  var estilo = document.createElement('style');
+  estilo.id = 'estilo-frete-carrinho';
+  estilo.textContent =
+    '.frete-carrinho{margin:0 0 14px;font-size:14px}' +
+    '.frete-carrinho label{display:block;font-weight:600;margin-bottom:6px}' +
+    '.frete-carrinho-linha{display:flex;gap:8px}' +
+    '.frete-carrinho-linha input{flex:1;min-width:0;height:40px;padding:0 12px;border:1px solid #d9d2c7;border-radius:8px;font-size:15px}' +
+    '.frete-carrinho-linha button{height:40px;padding:0 16px;border:0;border-radius:8px;background:#1a1a1a;color:#fff;font-size:14px;cursor:pointer}' +
+    '.frete-carrinho-linha button:disabled{opacity:.6;cursor:default}' +
+    '.frete-carrinho-resultado{margin-top:8px}' +
+    '.frete-carrinho-resultado ul{list-style:none;margin:0;padding:0}' +
+    '.frete-carrinho-resultado li{display:flex;justify-content:space-between;gap:8px;padding:6px 0;border-bottom:1px solid #f0ebe3}' +
+    '.frete-carrinho-resultado .prazo{color:#777;font-size:12px}' +
+    '.frete-carrinho-resultado .erro{color:#a61f1f}' +
+    '.frete-carrinho-resultado .total-com-frete{display:flex;justify-content:space-between;font-weight:600;padding-top:8px}' +
+    '.frete-carrinho-resultado .retirada{color:#2e6b34;font-size:13px;padding-top:6px}';
+  document.head.appendChild(estilo);
+}
+
+function montarFreteDoCarrinho() {
+  var rodape = document.getElementById('carrinhoRodape');
+  if (!rodape || document.getElementById('freteCarrinho')) return;
+  instalarEstiloFrete();
+  var bloco = document.createElement('div');
+  bloco.className = 'frete-carrinho';
+  bloco.id = 'freteCarrinho';
+  bloco.innerHTML =
+    '<label for="cepCarrinho">Calcular frete</label>' +
+    '<div class="frete-carrinho-linha">' +
+      '<input type="text" id="cepCarrinho" inputmode="numeric" autocomplete="postal-code" placeholder="Seu CEP" maxlength="9" aria-describedby="freteCarrinhoResultado">' +
+      '<button type="button" id="btnCalcularFreteCarrinho">Calcular</button>' +
+    '</div>' +
+    '<div class="frete-carrinho-resultado" id="freteCarrinhoResultado" aria-live="polite"></div>';
+  rodape.insertBefore(bloco, rodape.firstChild);
+  // o valor de baixo é só dos produtos: com o frete na tela, "Total" confundiria
+  var rotuloTotal = rodape.querySelector ? rodape.querySelector('.total-carrinho span') : null;
+  if (rotuloTotal) rotuloTotal.textContent = 'Subtotal:';
+
+  var campo = document.getElementById('cepCarrinho');
+  try { campo.value = formatarCepDigitado(localStorage.getItem(CHAVE_CEP) || ''); } catch (e) { /* sem localStorage */ }
+  campo.addEventListener('input', function () { campo.value = formatarCepDigitado(campo.value); });
+  campo.addEventListener('keydown', function (e) { if (e.key === 'Enter') { e.preventDefault(); calcularFreteDoCarrinho(); } });
+  document.getElementById('btnCalcularFreteCarrinho').addEventListener('click', function () { calcularFreteDoCarrinho(); });
+  if (campo.value.replace(/\D/g, '').length === 8 && lerCarrinho().length > 0) calcularFreteDoCarrinho();
+}
+
+function itensParaFrete() {
+  return lerCarrinho().filter(estaDisponivel).map(function (i) {
+    var kit = tipoItemCarrinho(i) === 'kit';
+    return { product_id: kit ? null : Number(i.id), kit_id: kit ? Number(i.id) : null, quantity: Number(i.quantidade) || 1 };
+  });
+}
+
+function subtotalDisponivel() {
+  return lerCarrinho().filter(estaDisponivel).reduce(function (soma, i) { return soma + Number(i.valor) * (Number(i.quantidade) || 1); }, 0);
+}
+
+function calcularFreteDoCarrinho() {
+  var campo = document.getElementById('cepCarrinho');
+  var saida = document.getElementById('freteCarrinhoResultado');
+  var botao = document.getElementById('btnCalcularFreteCarrinho');
+  if (!campo || !saida) return;
+  var cep = campo.value.replace(/\D/g, '');
+  if (cep.length !== 8) {
+    saida.innerHTML = '<p class="erro">Digite os 8 números do CEP.</p>';
+    return;
+  }
+  var itens = itensParaFrete();
+  if (itens.length === 0) {
+    saida.innerHTML = '';
+    return;
+  }
+  try { localStorage.setItem(CHAVE_CEP, cep); } catch (e) { /* sem localStorage: só não lembra o CEP */ }
+  freteCarrinho.assinatura = cep + '|' + JSON.stringify(itens);
+  var pedido = ++freteCarrinho.pedido;
+  saida.innerHTML = '<p>Calculando o frete...</p>';
+  if (botao) botao.disabled = true;
+
+  fetch(API + '/api/orders/calculate-shipping', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ cep: cep, cart: itens })
+  })
+    .then(function (r) { return r.json().catch(function () { return {}; }).then(function (d) { return { ok: r.ok, dados: d }; }); })
+    .then(function (resp) {
+      if (pedido !== freteCarrinho.pedido) return; // já pediram outro cálculo
+      var servicos = resp.ok && resp.dados && Array.isArray(resp.dados.services) ? resp.dados.services : [];
+      if (!resp.ok || servicos.length === 0) {
+        saida.innerHTML = '<p class="erro">' + escapeHtml((resp.dados && resp.dados.message) || 'Nenhuma opção de frete para este CEP.') + '</p>' +
+          '<p class="retirada">Retirada na loja: grátis</p>';
+        return;
+      }
+      var maisBarato = servicos.reduce(function (a, b) { return Number(b.price) < Number(a.price) ? b : a; });
+      var lista = servicos.map(function (s) {
+        var prazo = Number(s.delivery_time) > 0 ? '<span class="prazo">até ' + Number(s.delivery_time) + ' dia' + (Number(s.delivery_time) > 1 ? 's' : '') + ' úteis</span>' : '';
+        return '<li><span>' + escapeHtml(s.name || s.service) + ' ' + prazo + '</span><strong>' + moeda(s.price) + '</strong></li>';
+      }).join('');
+      saida.innerHTML = '<ul>' + lista + '</ul>' +
+        '<div class="total-com-frete"><span>Total com ' + escapeHtml(maisBarato.name || maisBarato.service) + ':</span><span>' + moeda(subtotalDisponivel() + Number(maisBarato.price)) + '</span></div>' +
+        '<p class="retirada">Retirada na loja: grátis</p>';
+    })
+    .catch(function () {
+      if (pedido !== freteCarrinho.pedido) return;
+      saida.innerHTML = '<p class="erro">Não foi possível calcular agora. Tente de novo.</p>';
+    })
+    .then(function () { if (botao && pedido === freteCarrinho.pedido) botao.disabled = false; });
+}
+
+function carrinhoMudouParaOFrete() {
+  var saida = document.getElementById('freteCarrinhoResultado');
+  var campo = document.getElementById('cepCarrinho');
+  if (!saida || !campo || !freteCarrinho.assinatura) return;
+  var itens = itensParaFrete();
+  if (itens.length === 0) {
+    saida.innerHTML = '';
+    freteCarrinho.assinatura = '';
+    return;
+  }
+  var assinatura = campo.value.replace(/\D/g, '') + '|' + JSON.stringify(itens);
+  if (assinatura === freteCarrinho.assinatura) return;
+  clearTimeout(freteCarrinho.timer);
+  freteCarrinho.timer = setTimeout(calcularFreteDoCarrinho, 600);
+}
+
+window.calcularFreteDoCarrinho = calcularFreteDoCarrinho;
 
 var ACOES_CARRINHO = {
   aumentar: function (id, tipo) { window.aumentarQuantidade(id, tipo); },
