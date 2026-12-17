@@ -1,4 +1,5 @@
 import { WebhookSignatureValidator, InvalidWebhookSignatureError } from 'mercadopago';
+import { acessoAoPedido } from '../utils/acessoPedido.js';
 import { pool } from '../database/connection.js';
 import crypto from 'crypto';
 import { calcularValorPagamento, buscarDescontoPixPercent } from '../utils/valorPagamento.js';
@@ -550,8 +551,11 @@ async function atenderPagamento(req, res, cobrar, respostaDeErro) {
       const order = orderResult.rows[0];
       if (!order) {
         resposta = { status: 404, body: { message: 'Pedido não encontrado.' } };
-      } else if (order.user_id && req.user && order.user_id !== req.user.id && req.user.role !== 'admin') {
-        resposta = { status: 403, body: { message: 'Acesso negado. Este pedido não pertence ao seu usuário.' } };
+      } else if (acessoAoPedido(req, order) === 'sessao') {
+        // pedido de conta sem login válido: a tela leva o cliente a entrar de novo
+        resposta = { status: 401, body: { message: 'Sua sessão expirou. Entre de novo para pagar.', session_expired: true } };
+      } else if (acessoAoPedido(req, order) === 'negado') {
+        resposta = { status: 403, body: { message: 'Acesso negado. Este pedido não pertence a você.' } };
       } else {
         trava = await travarPedido(orderId);
         resposta = trava ? await cobrar(trava.order, req.body) : await respostaPedidoOcupado(orderId);
@@ -982,14 +986,18 @@ export async function getPaymentStatus(req, res) {
   }
 
   try {
-    // só pagamento de um pedido do próprio cliente (pedido sem dono: mesma regra do pagamento; admin vê todos)
-    const dono = await pool.query(`
-      SELECT id FROM orders
-      WHERE (pix_order_id = $1 OR payment_external_id = $1)
-        AND (user_id IS NULL OR user_id = $2 OR $3)
-      LIMIT 1
-    `, [paymentId, req.user && Number.isInteger(Number(req.user.id)) ? Number(req.user.id) : null, !!(req.user && req.user.role === 'admin')]);
-    if (dono.rows.length === 0) {
+    // só pagamento de um pedido que a pessoa pode ver (mesma regra do pagamento, utils/acessoPedido.js):
+    // pedido de conta com o login do dono, pedido de visitante com a chave do pedido, admin vê todos
+    const pedidos = await pool.query(`
+      SELECT id, user_id, guest_access_nonce FROM orders
+      WHERE pix_order_id = $1 OR payment_external_id = $1
+      LIMIT 5
+    `, [paymentId]);
+    const acessos = pedidos.rows.map(function (o) { return acessoAoPedido(req, o); });
+    if (!acessos.includes('ok')) {
+      if (acessos.includes('sessao') && !req.user) {
+        return res.status(401).json({ message: 'Sua sessão expirou. Entre de novo.', session_expired: true });
+      }
       return res.status(404).json({ message: 'Pagamento não encontrado.' });
     }
   } catch (err) {

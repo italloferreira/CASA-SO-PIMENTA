@@ -202,18 +202,22 @@ export async function validateCoupon(req, res) {
       return res.status(status).json(respostaErroCupom(validacao, coupon));
     }
 
-    // um uso por cliente: avisa já ao aplicar (o pedido e o pagamento conferem de novo)
+    // um uso por cliente: avisa já ao aplicar (o pedido e o pagamento conferem de novo).
+    // Cliente logado: dados da conta; visitante: e-mail, telefone e CPF digitados no checkout.
+    let cliente = null;
     if (req.user?.id) {
       const usuario = await pool.query('SELECT email, phone FROM users WHERE id = $1', [req.user.id]);
-      const cliente = identificarCliente({
+      cliente = identificarCliente({
         userId: req.user.id,
         email: usuario.rows[0]?.email,
         telefone: usuario.rows[0]?.phone,
         cpf: req.body.cpf
       });
-      if (await clienteJaUsouCupom(pool, coupon, cliente)) {
-        return res.status(400).json(respostaErroCupom(VALIDACAO_CUPOM_JA_USADO, coupon));
-      }
+    } else {
+      cliente = identificarCliente({ email: req.body.email, telefone: req.body.phone, cpf: req.body.cpf });
+    }
+    if (cliente && await clienteJaUsouCupom(pool, coupon, cliente)) {
+      return res.status(400).json(respostaErroCupom(VALIDACAO_CUPOM_JA_USADO, coupon));
     }
 
     res.json({

@@ -1,3 +1,4 @@
+import { linkAcompanharPedido } from './acessoPedido.js';
 // =============================================
 //  TEMPLATES DE EMAIL — Casa Só Pimenta
 //  Edite à vontade: cores, textos, logo, links
@@ -114,6 +115,9 @@ export function customerOrderConfirmationEmail(order) {
       <tr><td style="padding:4px 0;font-size:18px;font-weight:bold;color:${PRIMARY_COLOR};"><strong>Total:</strong></td><td style="padding:4px 0;text-align:right;font-size:18px;font-weight:bold;color:${PRIMARY_COLOR};">${formatMoney(order.total)}</td></tr>
     </table>
     ${order.delivery_type === 'pickup' ? '<div style="background:${BG_COLOR};padding:16px;border-radius:8px;margin:16px 0;text-align:center;"><p style="margin:0;color:#333;font-size:14px;">📍 <strong>Retirada</strong></p><p style="margin:8px 0 0;color:#666;font-size:13px;">Passamos por aqui em breve para avisar quando estiver pronto!</p></div>' : '<div style="background:${BG_COLOR};padding:16px;border-radius:8px;margin:16px 0;"><p style="margin:0;color:#333;font-size:14px;">🚚 <strong>Entrega</strong></p><p style="margin:8px 0 0;color:#666;font-size:13px;">' + escHtml(order.address) + ', ' + escHtml(order.number) + (order.neighborhood ? ' - ' + escHtml(order.neighborhood) : '') + '<br>' + escHtml(order.city) + (order.state ? '/' + escHtml(order.state) : '') + '</p></div>'}
+    ${order.acompanhar_url ? `
+    <a href="${escHtml(order.acompanhar_url)}" style="display:block;width:260px;margin:30px auto 8px;padding:14px 0;background:${PRIMARY_COLOR};color:white !important;text-align:center;text-decoration:none;font-size:16px;border-radius:8px;font-weight:bold;">Acompanhar pedido</a>
+    ${/#chave=/.test(order.acompanhar_url) ? '<p style="text-align:center;font-size:12px;color:#888;margin:0 0 20px;">Guarde este e-mail: o botão mostra o seu pedido sem precisar de cadastro. Não compartilhe o link.</p>' : ''}` : ''}
     <p style="text-align:center;font-size:14px;color:#888;">Qualquer dúvida, responda este email ou entre em contato conosco!</p>
   `);
 }
@@ -166,7 +170,7 @@ export function orderStatusChangeEmail(order, oldStatus, newStatus) {
       </p>` : ''}
       ${order.shipping_service ? `<p style="margin:12px 0 0;color:#666;font-size:13px;">🚚 Serviço: ${escHtml(order.shipping_service)}</p>` : ''}
     </div>` : ''}
-    <a href="${STORE_URL.replace('/site/pages/index.html', '')}/site/pages/pedidos/detalhe/index.html?id=${Number(order.id)}" style="display:block;width:260px;margin:30px auto;padding:14px 0;background:${PRIMARY_COLOR};color:white !important;text-align:center;text-decoration:none;font-size:16px;border-radius:8px;font-weight:bold;">Acompanhar pedido</a>
+    <a href="${escHtml(order.acompanhar_url || linkAcompanharPedido(order))}" style="display:block;width:260px;margin:30px auto;padding:14px 0;background:${PRIMARY_COLOR};color:white !important;text-align:center;text-decoration:none;font-size:16px;border-radius:8px;font-weight:bold;">Acompanhar pedido</a>
     <p style="text-align:center;font-size:14px;color:#888;">Qualquer dúvida, responda este email ou entre em contato conosco!</p>
   `);
 }
