@@ -8,6 +8,8 @@ import { sendMail } from '../utils/mailer.js';
 import { calcularValorPagamento, buscarDescontoPixPercent } from '../utils/valorPagamento.js';
 import { formaPagamentoValida, validarCupom, calcularDescontoCupom, agoraParaCupom, respostaErroCupom, identificarCliente, clienteJaUsouCupom, VALIDACAO_CUPOM_JA_USADO } from '../utils/cupom.js';
 import { aoCancelarPedido } from '../services/cancelamentoPedido.js';
+import { validarRastreio } from '../utils/rastreio.js';
+import { temPixEmAberto, clientePodeCancelar, encerrarPixComTrava, soltarTrava, aindaPodeCancelarDepoisDoPix, RESPOSTAS_CANCELAMENTO } from '../services/cancelamentoSeguro.js';
 import crypto from 'crypto';
 
 function generatePickupCode() {
@@ -310,16 +312,19 @@ export async function createOrder(req, res) {
         await sendMail({
           to: adminEmail,
           from: fromAddr,
-          subject: 'Novo pedido #' + orderData.id + ' — Casa Só Pimenta',
+          subject: 'Novo pedido #' + orderData.id + ' (aguardando pagamento) — Casa Só Pimenta',
           html: adminNewOrderEmail(orderForEmail)
         });
       }
 
-      if (customer_email) {
+      /* Cliente: no Pix, "pedido recebido, falta pagar" (o QR Code vale 1 hora). No cartão, nada agora:
+         quem teve o cartão recusado não recebe "pedido recebido". Nos dois, o e-mail "Pagamento
+         confirmado" sai quando o pagamento é aprovado (services/avisosPedido.js). */
+      if (customer_email && formaPagamento === 'pix') {
         await sendMail({
           to: customer_email,
           from: fromAddr,
-          subject: 'Pedido #' + orderData.id + ' confirmado! — Casa Só Pimenta',
+          subject: 'Pedido #' + orderData.id + ' recebido: falta pagar o Pix — Casa Só Pimenta',
           html: customerOrderConfirmationEmail(orderForEmail)
         });
       }
@@ -552,7 +557,33 @@ export async function getGuestOrder(req, res) {
 export async function updateOrderStatus(req, res) {
   try {
     const { id } = req.params;
-    const { status: newStatus, tracking_code, tracking_url } = req.body;
+    const { status: newStatus } = req.body;
+
+    // código e link de rastreio vão para a página do pedido e para o e-mail: só formatos seguros
+    const rastreio = validarRastreio(req.body);
+    if (!rastreio.ok) {
+      return res.status(400).json({ message: rastreio.mensagem });
+    }
+    const tracking_code = rastreio.codigo;
+    const tracking_url = rastreio.url;
+
+    if (!/^\d{1,9}$/.test(String(id))) {
+      return res.status(404).json({ message: 'Pedido não encontrado.' });
+    }
+
+    // admin cancelando pedido com Pix gerado: encerra o QR Code no Mercado Pago antes (mesma regra do cliente)
+    let travaPix = null;
+    if (newStatus === 'cancelled') {
+      const previa = (await pool.query('SELECT * FROM orders WHERE id = $1', [id])).rows[0];
+      if (previa && temPixEmAberto(previa)) {
+        const encerramento = await encerrarPixComTrava(previa.id);
+        if (!encerramento.ok) {
+          const r = RESPOSTAS_CANCELAMENTO[encerramento.efeito];
+          return res.status(r.status).json(r.body);
+        }
+        travaPix = encerramento.trava;
+      }
+    }
 
     /* troca de status com o pedido travado (FOR UPDATE): não atropela o aviso de pagamento nem a
        rotina do Pix vencido. Cancelamento devolve o uso do cupom na mesma transação. */
@@ -567,6 +598,14 @@ export async function updateOrderStatus(req, res) {
       if (!order) {
         await client.query('ROLLBACK');
         return res.status(404).json({ message: 'Pedido não encontrado.' });
+      }
+
+      // o Pix foi encerrado no Mercado Pago, mas o pedido mudou no meio (ex.: pagamento chegou): não cancela
+      if (travaPix && !aindaPodeCancelarDepoisDoPix(order, travaPix)) {
+        await client.query('ROLLBACK');
+        return res.status(409).json(order.payment_status !== 'pending'
+          ? RESPOSTAS_CANCELAMENTO.ja_pago.body
+          : { message: 'O pedido mudou enquanto cancelávamos. Confira e tente de novo.', error_code: 'order_changed' });
       }
 
       if (!canTransition(order.status, newStatus, order.delivery_type)) {
@@ -611,6 +650,7 @@ export async function updateOrderStatus(req, res) {
       throw err;
     } finally {
       client.release();
+      await soltarTrava(id, travaPix);
     }
 
     const currentStatus = order.status;
@@ -743,6 +783,31 @@ export async function cancelMyOrder(req, res) {
     const { id } = req.params;
     const userId = req.user.id;
 
+    if (!/^\d{1,9}$/.test(String(id))) {
+      return res.status(404).json({ message: 'Pedido não encontrado.' });
+    }
+
+    // regra do cliente: só pedido pendente e ainda não pago (pago ou em análise: fala com a loja)
+    const previa = (await pool.query('SELECT * FROM orders WHERE id = $1 AND user_id = $2', [id, userId])).rows[0];
+    if (!previa) {
+      return res.status(404).json({ message: 'Pedido não encontrado.' });
+    }
+    const regra = clientePodeCancelar(previa);
+    if (!regra.pode) {
+      return res.status(400).json({ message: regra.mensagem, error_code: regra.codigo });
+    }
+
+    // Pix gerado: encerra o QR Code no Mercado Pago antes (pago no meio: não cancela; sem resposta: não cancela)
+    let travaPix = null;
+    if (temPixEmAberto(previa)) {
+      const encerramento = await encerrarPixComTrava(previa.id);
+      if (!encerramento.ok) {
+        const r = RESPOSTAS_CANCELAMENTO[encerramento.efeito];
+        return res.status(r.status).json(r.body);
+      }
+      travaPix = encerramento.trava;
+    }
+
     /* pedido travado (FOR UPDATE) da conferência até o cancelamento: um pagamento confirmado no
        meio não é atropelado. O uso do cupom volta na mesma transação. */
     const client = await pool.connect();
@@ -752,19 +817,16 @@ export async function cancelMyOrder(req, res) {
       const orderResult = await client.query('SELECT * FROM orders WHERE id = $1 AND user_id = $2 FOR UPDATE', [id, userId]);
       order = orderResult.rows[0];
 
-      if (!order) {
+      const deNovo = clientePodeCancelar(order);
+      if (!deNovo.pode || !aindaPodeCancelarDepoisDoPix(order, travaPix)) {
         await client.query('ROLLBACK');
-        return res.status(404).json({ message: 'Pedido não encontrado.' });
-      }
-
-      if (order.status === 'cancelled') {
-        await client.query('ROLLBACK');
-        return res.status(400).json({ message: 'Este pedido já foi cancelado.' });
-      }
-
-      if (!['pending', 'confirmed'].includes(order.status)) {
-        await client.query('ROLLBACK');
-        return res.status(400).json({ message: 'Só é possível cancelar pedidos com status "Pendente" ou "Confirmado".' });
+        const mudou = order && order.payment_status !== 'pending';
+        return mudou
+          ? res.status(409).json(RESPOSTAS_CANCELAMENTO.ja_pago.body)
+          : res.status(deNovo.pode ? 409 : (deNovo.codigo === 'not_found' ? 404 : 400)).json({
+            message: deNovo.pode ? 'O pedido mudou enquanto cancelávamos. Confira e tente de novo.' : deNovo.mensagem,
+            error_code: deNovo.codigo || 'order_changed'
+          });
       }
 
       await client.query(`
@@ -777,6 +839,7 @@ export async function cancelMyOrder(req, res) {
       throw err;
     } finally {
       client.release();
+      await soltarTrava(id, travaPix);
     }
 
     console.log(`Pedido #${id} cancelado pelo cliente ${userId}.`);

@@ -69,7 +69,8 @@ export function adminNewOrderEmail(order) {
 
   return baseHtml(`
     <h2 style="color:${PRIMARY_COLOR};margin-top:0;">Novo pedido #${Number(order.id)}</h2>
-    <p style="color:#444;font-size:15px;">Um novo pedido foi realizado!</p>
+    <p style="color:#444;font-size:15px;">Um novo pedido foi realizado.</p>
+    <p style="display:inline-block;margin:0;padding:6px 12px;border-radius:999px;background:#fff7e6;color:#8a5a00;font-size:13px;font-weight:bold;">Aguardando pagamento: você recebe outro e-mail quando ele for aprovado.</p>
     <table style="width:100%;border-collapse:collapse;margin:16px 0;font-size:14px;color:#444;">
       <tr><td style="padding:4px 0;"><strong>Cliente:</strong></td><td style="padding:4px 0;">${escHtml(order.customer_name)}</td></tr>
       <tr><td style="padding:4px 0;"><strong>Telefone:</strong></td><td style="padding:4px 0;">${escHtml(order.customer_phone)}</td></tr>
@@ -99,10 +100,10 @@ export function customerOrderConfirmationEmail(order) {
   }).join('');
 
   return baseHtml(`
-    <h2 style="color:${PRIMARY_COLOR};margin-top:0;">Pedido confirmado!</h2>
+    <h2 style="color:${PRIMARY_COLOR};margin-top:0;">Pedido recebido: falta pagar o Pix</h2>
     <p style="color:#444;font-size:15px;">Olá, <strong>${escHtml(order.customer_name)}</strong>!</p>
-    <p style="color:#444;font-size:15px;">Seu pedido <strong>#${Number(order.id)}</strong> foi recebido com sucesso.</p>
-    ${order.payment_method === 'pix' ? '<div style="background:#f0fdf4;border:1px solid #86efac;padding:16px;border-radius:8px;margin:16px 0;text-align:center;"><p style="margin:0;color:#166534;font-size:14px;">💳 <strong>Pagamento via PIX</strong></p><p style="margin:8px 0 0;color:#166534;font-size:13px;">O pagamento será confirmado automaticamente. Acompanhe o status pelo site.</p></div>' : '<div style="background:#fef2f2;border:1px solid #fca5a5;padding:16px;border-radius:8px;margin:16px 0;text-align:center;"><p style="margin:0;color:#991b1b;font-size:14px;">💳 <strong>Pagamento via Cartão de Crédito</strong></p><p style="margin:8px 0 0;color:#991b1b;font-size:13px;">O pagamento será processado pela operadora.</p></div>'}
+    <p style="color:#444;font-size:15px;">Recebemos o seu pedido <strong>#${Number(order.id)}</strong>. O Pix vale por tempo limitado: se ele vencer sem pagamento, o pedido é cancelado automaticamente.</p>
+    <div style="background:#fff7e6;border:1px solid #f3c77a;padding:16px;border-radius:8px;margin:16px 0;text-align:center;"><p style="margin:0;color:#8a5a00;font-size:14px;">⏳ <strong>Aguardando o pagamento do Pix</strong></p><p style="margin:8px 0 0;color:#8a5a00;font-size:13px;">Use o QR Code ou o código "copia e cola" que apareceu na tela da compra. Assim que o pagamento for aprovado, você recebe outro e-mail confirmando.</p></div>
     <h3 style="font-size:14px;color:#333;margin:20px 0 8px;">Resumo do pedido</h3>
     <table style="width:100%;border-collapse:collapse;font-size:13px;">
       <thead><tr style="background:${BG_COLOR};"><th style="padding:8px;text-align:left;">Item</th><th style="padding:8px;text-align:center;">Qtd</th><th style="padding:8px;text-align:right;">Total</th></tr></thead>
@@ -243,4 +244,49 @@ export function forgotPasswordEmail(userName, resetLink) {
     </body>
     </html>
   `;
+}
+
+/* Cliente: o pagamento foi aprovado (Pix ou cartão). Sai uma vez só por pedido (services/avisosPedido.js). */
+export function paymentConfirmedEmail(order) {
+  const itemsHtml = (order.items || []).map(function (i) {
+    return '<tr><td style="padding:8px 0;border-bottom:1px solid #eee;">' + escHtml(i.item_name) + '</td><td style="padding:8px 0;border-bottom:1px solid #eee;text-align:center;">' + Number(i.quantity) + 'x</td><td style="padding:8px 0;border-bottom:1px solid #eee;text-align:right;">' + formatMoney(i.total) + '</td></tr>';
+  }).join('');
+  const proximo = order.delivery_type === 'pickup'
+    ? 'Agora vamos separar o seu pedido. Avisamos por e-mail, com o código de retirada, quando ele estiver pronto na loja.'
+    : order.delivery_type === 'negotiate'
+      ? 'Agora é só combinar a entrega com a gente pelo WhatsApp, informando o número do pedido.'
+      : 'Agora vamos preparar e enviar o seu pedido. Avisamos por e-mail, com o código de rastreio, quando ele sair.';
+  return baseHtml(`
+    <h2 style="color:${PRIMARY_COLOR};margin-top:0;">✅ Pagamento confirmado!</h2>
+    <p style="color:#444;font-size:15px;">Olá, <strong>${escHtml(order.customer_name)}</strong>!</p>
+    <p style="color:#444;font-size:15px;">Recebemos o pagamento do seu pedido <strong>#${Number(order.id)}</strong> (${order.payment_method === 'cartao' ? 'cartão de crédito' : 'Pix'}). ${proximo}</p>
+    <h3 style="font-size:14px;color:#333;margin:20px 0 8px;">Resumo do pedido</h3>
+    <table style="width:100%;border-collapse:collapse;font-size:13px;">
+      <thead><tr style="background:${BG_COLOR};"><th style="padding:8px;text-align:left;">Item</th><th style="padding:8px;text-align:center;">Qtd</th><th style="padding:8px;text-align:right;">Total</th></tr></thead>
+      <tbody>${itemsHtml}</tbody>
+    </table>
+    <table style="width:100%;border-collapse:collapse;margin-top:12px;font-size:14px;color:#333;">
+      ${Number(order.delivery_fee) > 0 ? '<tr><td style="padding:4px 0;"><strong>Frete:</strong></td><td style="padding:4px 0;text-align:right;">' + formatMoney(order.delivery_fee) + '</td></tr>' : ''}
+      ${Number(order.coupon_discount) > 0 ? '<tr><td style="padding:4px 0;"><strong>Cupom (' + escHtml(order.coupon_code) + '):</strong></td><td style="padding:4px 0;text-align:right;">-' + formatMoney(order.coupon_discount) + '</td></tr>' : ''}
+      <tr><td style="padding:4px 0;font-size:18px;font-weight:bold;color:${PRIMARY_COLOR};"><strong>Total pago:</strong></td><td style="padding:4px 0;text-align:right;font-size:18px;font-weight:bold;color:${PRIMARY_COLOR};">${formatMoney(order.total)}</td></tr>
+    </table>
+    <a href="${escHtml(order.acompanhar_url || linkAcompanharPedido(order))}" style="display:block;width:260px;margin:30px auto;padding:14px 0;background:${PRIMARY_COLOR};color:white !important;text-align:center;text-decoration:none;font-size:16px;border-radius:8px;font-weight:bold;">Acompanhar pedido</a>
+    <p style="text-align:center;font-size:14px;color:#888;">Qualquer dúvida, responda este email ou entre em contato conosco!</p>
+  `);
+}
+
+/* Admin: o pedido foi pago (pode separar e enviar). */
+export function adminOrderPaidEmail(order) {
+  return baseHtml(`
+    <h2 style="color:${PRIMARY_COLOR};margin-top:0;">💰 Pedido #${Number(order.id)} pago</h2>
+    <p style="color:#444;font-size:15px;">O pagamento foi aprovado pelo Mercado Pago. Pode separar o pedido.</p>
+    <table style="width:100%;border-collapse:collapse;margin:16px 0;font-size:14px;color:#444;">
+      <tr><td style="padding:4px 0;"><strong>Cliente:</strong></td><td style="padding:4px 0;">${escHtml(order.customer_name)}</td></tr>
+      <tr><td style="padding:4px 0;"><strong>Telefone:</strong></td><td style="padding:4px 0;">${escHtml(order.customer_phone)}</td></tr>
+      <tr><td style="padding:4px 0;"><strong>Pagamento:</strong></td><td style="padding:4px 0;">${order.payment_method === 'cartao' ? 'Cartão de crédito' : 'Pix'}</td></tr>
+      <tr><td style="padding:4px 0;"><strong>Entrega:</strong></td><td style="padding:4px 0;">${order.delivery_type === 'pickup' ? 'Retirada' : order.delivery_type === 'negotiate' ? 'Combinar com o vendedor' : 'Correios' + (order.shipping_service ? ' (' + escHtml(order.shipping_service) + ')' : '')}</td></tr>
+      <tr><td style="padding:4px 0;"><strong>Total pago:</strong></td><td style="padding:4px 0;">${formatMoney(order.total)}</td></tr>
+    </table>
+    <a href="${STORE_URL.replace('/site/pages/index.html', '')}/site/pages/admin/pedidos/index.html?id=${Number(order.id)}" style="display:block;width:260px;margin:30px auto;padding:14px 0;background:${PRIMARY_COLOR};color:white !important;text-align:center;text-decoration:none;font-size:16px;border-radius:8px;font-weight:bold;">Ver pedido no admin</a>
+  `);
 }

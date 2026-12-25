@@ -1,5 +1,6 @@
 import { WebhookSignatureValidator, InvalidWebhookSignatureError } from 'mercadopago';
 import { acessoAoPedido } from '../utils/acessoPedido.js';
+import { avisarPagamentoConfirmado } from '../services/avisosPedido.js';
 import { pool } from '../database/connection.js';
 import crypto from 'crypto';
 import { calcularValorPagamento, buscarDescontoPixPercent } from '../utils/valorPagamento.js';
@@ -424,6 +425,14 @@ export async function registrarPagamento(orderId, info) {
     console.error('Pagamento NÃO confirmado automaticamente. Confira no Mercado Pago e no admin: ' + resumo);
   } else if (resultado.efeito === 'pago') {
     console.log('Pagamento aprovado: ' + resumo);
+  }
+  // pagamento aprovado agora: e-mail "Pagamento confirmado" (cliente) e "Pedido pago" (loja), uma vez só
+  if (resultado.efeito === 'pago' && resultado.order && resultado.order.payment_status === 'paid') {
+    try {
+      await avisarPagamentoConfirmado(orderId);
+    } catch (err) {
+      console.error('Aviso de pagamento confirmado (pedido #' + orderId + ') falhou:', err.message);
+    }
   } else if (resultado.efeito.startsWith('ignorado') || resultado.efeito === 'pix_ja_registrado') {
     console.log('Pagamento: aviso ignorado (' + resultado.efeito + '): ' + resumo);
   }
@@ -435,7 +444,7 @@ export async function registrarPagamento(orderId, info) {
 /* Marca o pedido como "processando pagamento" se ninguém estiver com ele (ou se a trava anterior
    expirou). UPDATE condicional: entre duas requisições ao mesmo tempo, só uma consegue.
    Devolve { token, order } (linha já travada) ou null. */
-async function travarPedido(orderId) {
+export async function travarPedido(orderId) {
   const token = crypto.randomUUID();
   const r = await pool.query(`
     UPDATE orders
@@ -447,7 +456,7 @@ async function travarPedido(orderId) {
 }
 
 // só quem travou libera; se falhar, a trava expira sozinha
-async function liberarPedido(orderId, token) {
+export async function liberarPedido(orderId, token) {
   try {
     await pool.query(
       'UPDATE orders SET payment_lock_token = NULL, payment_lock_until = NULL WHERE id = $1 AND payment_lock_token = $2',

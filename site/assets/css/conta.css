@@ -430,7 +430,8 @@ footer p { font-size: 15px; color: var(--cor-footer-texto); }
 .produto-carrinho { flex: 1; overflow-y: auto; padding: 20px; }
 .item-carrinho { display: flex; gap: 15px; padding: 15px 0; border-bottom: 1px solid var(--cor-cinza-borda); }
 .item-carrinho-img { width: 80px; height: 80px; flex-shrink: 0; }
-.item-carrinho-img img { width: 100%; height: 100%; object-fit: cover; border-radius: 8px; }
+.item-carrinho-img img { width: 100%; height: 100%; object-fit: contain; /* foto inteira, sem cortar */
+  background: #fff; border-radius: 8px; }
 .item-carrinho-info { display: flex; flex-direction: column; justify-content: center; gap: 6px; }
 .item-carrinho-info h3 { font-size: 16px; margin: 0; }
 .item-carrinho-info p { margin: 0; font-size: 14px; }

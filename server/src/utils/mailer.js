@@ -37,7 +37,15 @@ async function sendWithBrevo({ to, from, subject, html }) {
   }
 }
 
+/* Testes: troca o envio por uma função (recebe a mensagem). Nunca em produção. null volta ao normal. */
+let envioSimulado = null;
+export function usarEnvioSimulado(fn) {
+  if (fn && process.env.NODE_ENV === 'production') throw new Error('Envio simulado de e-mail não é permitido em produção.');
+  envioSimulado = fn || null;
+}
+
 export async function sendMail(message) {
+  if (envioSimulado) return envioSimulado(message);
   if (process.env.BREVO_API_KEY) return sendWithBrevo(message);
 
   if (hasSendGrid()) {
