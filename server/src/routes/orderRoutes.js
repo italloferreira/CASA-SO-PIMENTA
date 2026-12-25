@@ -9,7 +9,8 @@ import {
   updateOrderStatus,
   confirmPickup,
   cancelMyOrder,
-  getGuestOrder
+  getGuestOrder,
+  vincularPedido
 } from '../controllers/orderController.js';
 
 import { calculateShipping } from '../controllers/shippingController.js';
@@ -24,6 +25,8 @@ router.get('/my', authMiddleware, getMyOrders);
 router.get('/my/:id', authMiddleware, getMyOrderById);
 // compra sem conta: pedido de visitante pela chave do link (cabeçalho X-Chave-Pedido)
 router.get('/acompanhar/:id', guestOrderLimiter, getGuestOrder);
+// cliente logado junta à conta um pedido que fez sem conta (chave do pedido + mesmo e-mail)
+router.post('/:id/vincular', authMiddleware, guestOrderLimiter, vincularPedido);
 router.get('/', authMiddleware, adminMiddleware, listOrders);
 router.get('/:id', authMiddleware, adminMiddleware, getOrderById);
 router.patch('/:id/status', authMiddleware, adminMiddleware, updateOrderStatus);

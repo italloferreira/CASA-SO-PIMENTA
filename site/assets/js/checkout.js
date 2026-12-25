@@ -142,6 +142,16 @@ function mostrarAcompanharPedido() {
       : 'Você também acompanha o pedido em Minha conta > Meus pedidos.';
   }
   bloco.style.display = '';
+  // comprou sem conta: oferece criar a conta com os dados do pedido (só falta a senha)
+  var caixa = document.getElementById('confirmacaoCriarConta');
+  if (caixa && pedidoCriado.chave && ehVisitante() && typeof window.montarCaixaCriarConta === 'function' && !caixa.dataset.montada) {
+    caixa.dataset.montada = '1';
+    window.montarCaixaCriarConta(caixa, {
+      pedidoId: pedidoCriado.id,
+      chave: pedidoCriado.chave,
+      email: document.getElementById('inputEmail').value.trim()
+    });
+  }
 }
 
 /* dados digitados pelo visitante sobrevivem a um recarregar da página (só nesta aba) */

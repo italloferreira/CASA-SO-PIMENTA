@@ -333,6 +333,14 @@ O site é estático e busca o catálogo na API (Render). Com a API dormindo, a p
 - **Rodar no computador:** `node scripts/gerar-paginas.mjs --api http://localhost:3333 --saida /tmp/paginas` (fora da Vercel, sem `--saida` ele não grava nada).
 - **Testes:** `site/test/verify-paginas-prontas.test.js` (gerador, simulador da Vercel servindo a página pronta, API fora do ar) e `server/test/api-paginas-prontas.test.js` (republicação e preço na conferência).
 
+## 🛒 Compra sem conta
+
+- **Carrinho e checkout sem login:** frete pelo CEP no carrinho (`POST /api/orders/calculate-shipping`, sem login, com limite por IP), cupom sem login (a regra de 1 uso por pessoa usa e-mail, telefone e CPF).
+- **Chave do pedido:** pedido sem login ganha um nonce (`orders.guest_access_nonce`); a chave é HMAC do id + nonce (`server/src/utils/acessoPedido.js`), nunca guardada no banco. Pagar, consultar o status e abrir `GET /api/orders/acompanhar/:id` exigem a chave no cabeçalho `X-Chave-Pedido`. No site, ela fica depois do `#` do link (`/site/pages/pedidos/detalhe/index.html?id=<id>#chave=<chave>`), que vai no e-mail e na confirmação.
+- **Criar conta depois de comprar:** na confirmação e na página do pedido, "Crie sua conta: só falta a senha" (`POST /api/auth/conta-do-pedido`, com a chave). A conta usa nome, e-mail, telefone e endereço do pedido, recebe o pedido e já entra. E-mail que já tem conta: o cliente entra (o login volta para a página do pedido) e junta o pedido (`POST /api/orders/:id/vincular`, que exige a chave e o mesmo e-mail na conta). Pedidos antigos com o mesmo e-mail não são juntados sozinhos, porque o cadastro não confirma o e-mail. O link com a chave continua valendo depois que o pedido entra numa conta.
+- **Cancelamento:** o cliente cancela pelo site só pedido pendente e não pago; com Pix gerado, o Pix é cancelado no Mercado Pago antes (`server/src/services/cancelamentoSeguro.js`). Pedido pago ou em análise: "fale com a loja".
+- **E-mails:** no Pix, "Pedido recebido: falta pagar o Pix"; no cartão, nada antes da aprovação; com o pagamento aprovado, "Pagamento confirmado" (uma vez só, `orders.payment_confirmed_email_at`).
+
 ## 🔒 LGPD na "Minha conta"
 
 - **Baixar meus dados:** botão em "Seus dados e privacidade" gera `meus-dados-casa-so-pimenta-<data>.json` (`GET /api/users/me/dados`) com o cadastro, os pedidos da conta (com itens, endereço e CPF informado) e o carrinho guardado. Sem senha (hash), sem dados internos de pagamento.
