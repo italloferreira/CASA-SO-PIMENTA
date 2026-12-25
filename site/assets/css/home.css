@@ -744,7 +744,8 @@ footer p{
 .item-carrinho-img img {
     width: 100%;
     height: 100%;
-    object-fit: cover;
+    object-fit: contain; /* foto inteira, sem cortar */
+  background: #fff;
     border-radius: 8px;
 }
 

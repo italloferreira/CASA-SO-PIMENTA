@@ -131,8 +131,14 @@ async function mudarStatus(o, novoStatus, extras) {
       ui.erro = '';
       ui.recemAberto = true;
     }
+    ui.statusRascunho = null;
+    ui.rascunhoRastreio = null;
     showToast('Status do pedido #' + o.id + ' atualizado para ' + rotuloStatus(novoStatus) + '!');
   } catch (err) {
+    // recusado com rastreio digitado (ex.: link inválido): o painel do pedido redesenha sem perder o status
+    // escolhido nem o que foi digitado. A tabela continua mostrando o status real.
+    ui.statusRascunho = extras ? novoStatus : null;
+    ui.rascunhoRastreio = extras ? { tracking_code: extras.tracking_code || '', tracking_url: extras.tracking_url || '' } : null;
     showToast((err && err.message) || 'Erro ao atualizar status.', 'error');
   }
 
@@ -256,7 +262,7 @@ function renderDetail(o) {
   var statusHtml = final
     ? '<div class="detalhe-status"><strong>Status:</strong> ' + htmlSeloFinal(o) + '</div>'
     : '<div class="detalhe-status"><strong>Status:</strong> ' +
-        htmlSeletorStatus(o, ui, { id: 'detailStatusSelect' }) +
+        htmlSeletorStatus(o, ui.statusRascunho && !ui.statusPendente ? Object.assign({}, ui, { statusPendente: ui.statusRascunho }) : ui, { id: 'detailStatusSelect' }) +
         '<button class="btn btn-sm btn-primary" id="detailStatusBtn"' + (ui.salvando || ui.verificando ? ' disabled' : '') + '>' +
           (ui.salvando ? 'Salvando…' : 'Salvar') +
         '</button>' +
@@ -269,8 +275,8 @@ function renderDetail(o) {
     } else {
       trackingHtml =
         '<div id="detailTrackingBox"><strong>Código de rastreamento:</strong><br>' +
-          '<input class="form-input" id="detailTrackingCode" type="text" value="' + escapeHtml(o.tracking_code || '') + '" placeholder="Ex: AA123456789BR" style="width:100%;margin-top:4px;">' +
-          '<input class="form-input" id="detailTrackingUrl" type="text" value="' + escapeHtml(o.tracking_url || '') + '" placeholder="Link de rastreamento (opcional)" style="width:100%;margin-top:6px;">' +
+          '<input class="form-input" id="detailTrackingCode" type="text" value="' + escapeHtml((ui.rascunhoRastreio ? ui.rascunhoRastreio.tracking_code : o.tracking_code) || '') + '" placeholder="Ex: AA123456789BR" style="width:100%;margin-top:4px;">' +
+          '<input class="form-input" id="detailTrackingUrl" type="text" value="' + escapeHtml((ui.rascunhoRastreio ? ui.rascunhoRastreio.tracking_url : o.tracking_url) || '') + '" placeholder="Link de rastreamento (opcional, começando com https://)" style="width:100%;margin-top:6px;">' +
         '</div>';
     }
   }

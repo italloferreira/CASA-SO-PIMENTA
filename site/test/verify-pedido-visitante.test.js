@@ -22,7 +22,7 @@ const PEDIDO = {
   items: [{ item_name: 'Kit de Natal', quantity: 1, unit_price: 99.9, total: 99.9 }], visitante: true
 };
 
-function montar({ search = '?id=321', hash = '', logado = false, resposta = PEDIDO, status = 200 } = {}) {
+function montar({ search = '?id=321', hash = '', logado = false, resposta = PEDIDO, status = 200, siteSettings = undefined } = {}) {
   const els = {};
   const el = (id) => (els[id] = els[id] || { id, innerHTML: '', style: {}, textContent: '', addEventListener() {} });
   const voltar = { classList: { contains: (c) => c === 'btn-voltar' }, href: '/site/pages/pedidos/index.html', innerHTML: '', setAttribute(n, v) { this[n] = v; } };
@@ -31,6 +31,7 @@ function montar({ search = '?id=321', hash = '', logado = false, resposta = PEDI
   const armazenamento = logado ? { csp_admin_user: JSON.stringify({ name: 'Ana', token: 'tk' }) } : {};
   const ctx = {
     API_BASE_URL: 'http://api.teste',
+    siteSettings,
     location: { search, hash },
     localStorage: { getItem: (k) => armazenamento[k] ?? null },
     URLSearchParams,
@@ -93,7 +94,30 @@ test('cliente logado sem chave: continua usando /api/orders/my com o login', asy
   await tick();
   assert.equal(p.chamadas[0].url, 'http://api.teste/api/orders/my/321');
   assert.equal(p.chamadas[0].opcoes.headers.Authorization, 'Bearer tk');
-  assert.match(p.el('detalheConteudo').innerHTML, /btnCancelarPedido/);
+});
+
+test('cancelar pelo site: só pedido pendente e não pago; pago, em análise ou cartão em andamento fala com a loja', async () => {
+  const base = Object.assign({}, PEDIDO, { visitante: undefined });
+  const casos = [
+    [{ status: 'pending', payment_status: 'pending' }, true, 'pendente e não pago'],
+    [{ status: 'confirmed', payment_status: 'paid' }, false, 'pago'],
+    [{ status: 'pending', payment_status: 'pending', payment_review: 'pago_em_pedido_cancelado' }, false, 'em conferência'],
+    [{ status: 'pending', payment_status: 'pending', payment_method: 'cartao', payment_mp_status: 'in_process' }, false, 'cartão em análise'],
+    [{ status: 'shipped', payment_status: 'paid' }, false, 'enviado']
+  ];
+  for (const [campos, botao, nome] of casos) {
+    const p = montar({ logado: true, resposta: Object.assign({}, base, campos) });
+    await tick();
+    const html = p.el('detalheConteudo').innerHTML;
+    assert.equal(/btnCancelarPedido/.test(html), botao, nome);
+    if (!botao && campos.status !== 'shipped') assert.match(html, /Fale com a loja pelo WhatsApp/, nome);
+  }
+});
+
+test('"Fale com a loja" vira link do WhatsApp com o número das configurações do site', async () => {
+  const q = montar({ logado: true, resposta: Object.assign({}, PEDIDO, { visitante: undefined, status: 'confirmed', payment_status: 'paid' }), siteSettings: { contact_phone: '(31) 98314-3902' } });
+  await tick();
+  assert.match(q.el('detalheConteudo').innerHTML, /href="https:\/\/wa\.me\/5531983143902\?text=/);
 });
 
 test('chave com formato inválido no link é ignorada (não vai para a API)', async () => {

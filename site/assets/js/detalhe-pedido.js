@@ -317,17 +317,38 @@
 
     html += '</div></div>';
 
-    /* Botão cancelar (visitante: pelo WhatsApp/contato da loja, sem login não há como cancelar online) */
-    if (pedido.visitante && (pedido.status === 'pending' || pedido.status === 'confirmed')) {
-      html += '<p style="text-align:center;margin-top:24px;font-size:14px;color:var(--cor-cinza-texto-secundario);">' +
-        'Precisa cancelar ou mudar algo? Fale com a loja pelo WhatsApp informando o pedido #' + esc(pedido.id) + '.</p>';
-    } else if (pedido.status === 'pending' || pedido.status === 'confirmed') {
+    /* Cancelar pelo site: só cliente logado, pedido pendente e ainda não pago (mesma regra do servidor,
+       services/cancelamentoSeguro.js). Pago, em análise ou visitante: fala com a loja (estorno é da loja). */
+    if (podeCancelarPeloSite(pedido)) {
       html += '<div style="text-align:center;margin-top:24px;">' +
-        '<button class="btn-cancelar" id="btnCancelarPedido" data-pedido-id="' + pedido.id + '">Cancelar Pedido</button>' +
+        '<button class="btn-cancelar" id="btnCancelarPedido" data-pedido-id="' + esc(pedido.id) + '">Cancelar Pedido</button>' +
       '</div>';
+    } else if (pedido.status === 'pending' || pedido.status === 'confirmed') {
+      html += '<p class="cancelar-com-a-loja" style="text-align:center;margin-top:24px;font-size:14px;color:var(--cor-cinza-texto-secundario);">' +
+        'Precisa cancelar ou mudar algo? ' + linkWhatsAppLoja(pedido.id) + '</p>';
     }
 
     return html;
+  }
+
+  var CARTAO_EM_ANDAMENTO = ['in_process', 'pending', 'authorized', 'in_mediation'];
+
+  function podeCancelarPeloSite(pedido) {
+    if (!pedido || pedido.visitante) return false;
+    if (pedido.status !== 'pending' || pedido.payment_status !== 'pending') return false;
+    if (pedido.payment_review) return false;
+    if (pedido.payment_method === 'cartao' && CARTAO_EM_ANDAMENTO.indexOf(String(pedido.payment_mp_status || '')) !== -1) return false;
+    return true;
+  }
+
+  // "Fale com a loja pelo WhatsApp" com o número da loja (configurações do site), quando houver
+  function linkWhatsAppLoja(pedidoId) {
+    var texto = 'Fale com a loja pelo WhatsApp informando o pedido #' + esc(pedidoId) + '.';
+    var tel = String((window.siteSettings && window.siteSettings.contact_phone) || '').replace(/\D/g, '');
+    if (tel.length < 10) return texto;
+    if (tel.indexOf('55') !== 0) tel = '55' + tel;
+    var msg = encodeURIComponent('Olá! Preciso de ajuda com o pedido #' + pedidoId + '.');
+    return '<a href="https://wa.me/' + tel + '?text=' + msg + '" target="_blank" rel="noopener" style="color:var(--cor-vermelho-primario);text-decoration:underline;">' + texto + '</a>';
   }
 
   function carregarDetalhe() {

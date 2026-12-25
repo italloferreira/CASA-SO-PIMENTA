@@ -85,10 +85,23 @@ test('curingas do SQL e marca inexistente retornam lista vazia, sem erro', async
   }
 });
 
+/* Outros arquivos de teste rodam ao mesmo tempo e criam/apagam produtos de teste (ex.: "Produto Teste
+   Carrinho"). Para comparar duas listagens, a do meio só vale se a listagem sem filtro for a mesma antes
+   e depois dela; senão espera um pouco e tenta de novo. */
+async function listagemSemMudancas(caminho) {
+  for (let tentativa = 0; tentativa < 10; tentativa++) {
+    const antes = await get('/api/products?limit=1000');
+    const resposta = await get(caminho);
+    const depois = await get('/api/products?limit=1000');
+    if (JSON.stringify(antes.body) === JSON.stringify(depois.body)) return { semFiltro: antes, resposta };
+    await new Promise((r) => setTimeout(r, 300));
+  }
+  throw new Error('a listagem de produtos não parou de mudar (outros testes criando produtos sem parar)');
+}
+
 test('brand vazio é ignorado: resposta idêntica à listagem sem filtro', async () => {
-  const semFiltro = await get('/api/products?limit=1000');
   for (const valor of ['', '   ']) {
-    const comVazio = await get('/api/products?limit=1000&brand=' + encodeURIComponent(valor));
+    const { semFiltro, resposta: comVazio } = await listagemSemMudancas('/api/products?limit=1000&brand=' + encodeURIComponent(valor));
     assert.equal(comVazio.status, 200);
     assert.deepEqual(comVazio.body, semFiltro.body);
   }

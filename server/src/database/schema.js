@@ -474,6 +474,13 @@ export async function createTables() {
     console.error('Aviso: tabela integrations já existe ou não pôde ser criada:', err.message);
   }
 
+  // e-mail "Pagamento confirmado": marca quando saiu (sai uma vez só, mesmo com avisos repetidos do Mercado Pago)
+  try {
+    await pool.query('ALTER TABLE orders ADD COLUMN IF NOT EXISTS payment_confirmed_email_at TIMESTAMP');
+  } catch (err) {
+    console.error('Aviso: coluna orders.payment_confirmed_email_at não pôde ser criada:', err.message);
+  }
+
   // compra sem conta: nonce do pedido de visitante (a chave de acesso é derivada dele, utils/acessoPedido.js)
   try {
     await pool.query('ALTER TABLE orders ADD COLUMN IF NOT EXISTS guest_access_nonce TEXT');
