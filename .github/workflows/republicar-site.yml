@@ -1,0 +1,35 @@
+# Páginas prontas: pede à Vercel uma nova publicação a cada 6 horas (rodada de segurança), para as páginas de
+# produto/kit, a home, as categorias, o sitemap e o feed do Google refletirem o catálogo mesmo se algum aviso
+# do admin se perder. Também dá para rodar na mão (Actions > Republicar site > Run workflow).
+# Precisa do segredo VERCEL_DEPLOY_HOOK_URL no GitHub (Settings > Secrets and variables > Actions); sem ele,
+# o passo só avisa e termina sem erro.
+
+name: Republicar site
+
+on:
+  schedule:
+    - cron: '17 */6 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  republicar:
+    name: Pedir publicação à Vercel
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Chamar o Deploy Hook da Vercel
+        env:
+          HOOK: ${{ secrets.VERCEL_DEPLOY_HOOK_URL }}
+        run: |
+          if [ -z "$HOOK" ]; then
+            echo "Segredo VERCEL_DEPLOY_HOOK_URL não configurado: nada a fazer."
+            exit 0
+          fi
+          case "$HOOK" in
+            https://api.vercel.com/*) ;;
+            *) echo "VERCEL_DEPLOY_HOOK_URL precisa começar com https://api.vercel.com/"; exit 1 ;;
+          esac
+          curl -fsS -X POST "$HOOK" -o /dev/null -w "Vercel respondeu %{http_code}\n"

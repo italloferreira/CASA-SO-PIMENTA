@@ -33,6 +33,20 @@ document.addEventListener('DOMContentLoaded', function () {
   var observer = null;
   var termoAtual = '';
   var buscaId = 0;
+  var mostrandoPronta = false;
+
+  // <script type="application/json" id="categoria-pronta">{"categoria": ..., "products": [...], "total": n, "kits": [...]}
+  function primeiraPaginaPronta() {
+    try {
+      var el = document.getElementById ? document.getElementById('categoria-pronta') : null;
+      if (!el) return null;
+      var pronta = JSON.parse(el.textContent || 'null');
+      if (!pronta || pronta.categoria !== categoria || !Array.isArray(pronta.products)) return null;
+      return pronta;
+    } catch (e) {
+      return null;
+    }
+  }
 
   /* Página de kits: os kits da loja ficam na tabela kits (/api/kits, os mesmos da home) e abrem o
      detalhe do kit. São poucos e vêm numa resposta só, em paralelo à 1ª página de produtos; aparecem
@@ -182,7 +196,18 @@ document.addEventListener('DOMContentLoaded', function () {
     loading = true;
 
     if (todosProdutos.length === 0) {
-      produtosSection.innerHTML = skeletonCartoes(8, 'Carregando produtos...');
+      // página pronta (gerada na publicação): a 1ª página da categoria vem dentro do HTML e aparece na
+      // hora; a resposta da API substitui quando chegar. Sem ela, o esqueleto de sempre.
+      var pronta = primeiraPaginaPronta();
+      if (pronta) {
+        mostrandoPronta = true;
+        if (paginaDeKits && kitsDaLoja.length === 0 && Array.isArray(pronta.kits)) {
+          kitsDaLoja = pronta.kits.filter(function (k) { return k && k.id != null && k.name; });
+        }
+        renderizarProdutos(pronta.products);
+      } else {
+        produtosSection.innerHTML = skeletonCartoes(8, 'Carregando produtos...');
+      }
     }
 
     esperarKits((typeof buscarCatalogo === 'function' ? buscarCatalogo : fetch)(API_BASE + '/api/products?category=' + encodeURIComponent(categoria) + '&limit=20&offset=' + todosProdutos.length)
@@ -202,8 +227,10 @@ document.addEventListener('DOMContentLoaded', function () {
       })
       .catch(function () {
         if (todosProdutos.length === 0 && !termoAtual) {
+          // API fora do ar: a página pronta continua na tela
+          if (mostrandoPronta) { /* nada a trocar */ }
           // página de kits: se só os produtos falharem, os kits da loja continuam na tela
-          if (kitsDaLoja.length > 0) renderizarProdutos([]);
+          else if (kitsDaLoja.length > 0) renderizarProdutos([]);
           else produtosSection.innerHTML = typeof htmlTentarDeNovo === 'function'
             ? htmlTentarDeNovo('Não foi possível carregar os produtos.')
             : '<p>Não foi possível carregar os produtos.</p>';

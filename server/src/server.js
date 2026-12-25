@@ -34,6 +34,7 @@ import { copiarCatalogoSeVazio } from './database/copiarCatalogo.js';
 import { criarVerificadorDeOrigem } from './utils/origensPermitidas.js';
 import { configCookieSessao, resumoCookieSessao } from './utils/cookieSessao.js';
 import { iniciarRotinaPixVencido } from './services/pixVencido.js';
+import { republicarAoMudarCatalogo } from './services/republicarSite.js';
 import { iniciarMonitoramento, capturarErroDoExpress, capturarErro, esvaziarMonitoramento } from './services/monitoramento.js';
 
 dotenv.config();
@@ -81,6 +82,9 @@ app.use(morgan('short'));
 app.use(compression({ threshold: 1024 }));
 
 app.use(express.json({ limit: '1mb' }));
+
+// catálogo mudou no admin: pede à Vercel para publicar de novo as páginas prontas (VERCEL_DEPLOY_HOOK_URL)
+app.use(republicarAoMudarCatalogo);
 
 app.use('/api/categories', categoryRoutes);
 

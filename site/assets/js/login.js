@@ -42,6 +42,9 @@ function concluirLogin(data) {
     window.location.href = "/site/pages/admin/index.html";
   } else if (redirect === 'checkout') {
     window.location.href = "/site/pages/checkout/index.html";
+  } else if (redirect && /^pedidos\/detalhe\/index\.html\?id=\d{1,9}(#chave=[A-Za-z0-9_-]{43})?$/.test(redirect)) {
+    // volta para a página do pedido (ex.: comprou sem conta e entrou para juntar o pedido); só esse formato
+    window.location.href = "/site/pages/" + redirect;
   } else {
     window.location.href = "/site/pages/index.html";
   }

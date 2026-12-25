@@ -142,6 +142,16 @@ function mostrarAcompanharPedido() {
       : 'Você também acompanha o pedido em Minha conta > Meus pedidos.';
   }
   bloco.style.display = '';
+  // comprou sem conta: oferece criar a conta com os dados do pedido (só falta a senha)
+  var caixa = document.getElementById('confirmacaoCriarConta');
+  if (caixa && pedidoCriado.chave && ehVisitante() && typeof window.montarCaixaCriarConta === 'function' && !caixa.dataset.montada) {
+    caixa.dataset.montada = '1';
+    window.montarCaixaCriarConta(caixa, {
+      pedidoId: pedidoCriado.id,
+      chave: pedidoCriado.chave,
+      email: document.getElementById('inputEmail').value.trim()
+    });
+  }
 }
 
 /* dados digitados pelo visitante sobrevivem a um recarregar da página (só nesta aba) */
@@ -1067,6 +1077,20 @@ function pedidoReaproveitavel(payload) {
   return !!(pedidoCriado && pedidoCriado.assinatura === JSON.stringify(payload));
 }
 
+function mostrarAvisoPrecos() {
+  if (typeof window.htmlAvisoPrecos !== 'function') return;
+  var html = window.htmlAvisoPrecos();
+  if (!html) return;
+  var aviso = document.getElementById('checkoutAvisoPreco');
+  if (!aviso) {
+    aviso = document.createElement('div');
+    aviso.id = 'checkoutAvisoPreco';
+    var form = document.getElementById('checkoutForm');
+    if (form) form.insertBefore(aviso, form.firstChild);
+  }
+  aviso.innerHTML = html;
+}
+
 function avisarItensRemovidos(itensRemovidos) {
   if (itensRemovidos <= 0) return;
   var aviso = document.getElementById('checkoutAvisoIndisponivel');
@@ -1763,7 +1787,11 @@ document.addEventListener('DOMContentLoaded', function () {
   rastrearInicioCheckout();
   inicializarMercadoPago();
   if (typeof window.carregarDisponibilidade === 'function') {
-    window.carregarDisponibilidade();
+    // preço ou estoque mudou desde que o item foi para o carrinho: o resumo passa a mostrar o valor cobrado
+    window.carregarDisponibilidade(function () {
+      atualizarResumo();
+      mostrarAvisoPrecos();
+    });
   }
 
   var cpfInput = document.getElementById('inputCpf');

@@ -80,24 +80,30 @@ export function carregarRegras(vercel) {
   return { headers: comp(vercel.headers), redirects: comp(vercel.redirects), rewrites: comp(vercel.rewrites) };
 }
 
-/* raiz: pasta do projeto; vercel: conteúdo do vercel.json; destinosExternos: { 'https://api...': 'http://localhost:3440' } */
-export function criarSimuladorVercel({ raiz, vercel, destinosExternos = {} }) {
+/* raiz: pasta do projeto; vercel: conteúdo do vercel.json; destinosExternos: { 'https://api...': 'http://localhost:3440' };
+   camadas: pastas olhadas ANTES da raiz (ex.: a saída do gerador de páginas prontas, que na Vercel é gravada
+   por cima do projeto durante a publicação) */
+export function criarSimuladorVercel({ raiz, vercel, destinosExternos = {}, camadas = [] }) {
   const regras = carregarRegras(vercel);
   const raizAbs = path.resolve(raiz);
+
+  const raizes = camadas.map((c) => path.resolve(c)).concat([raizAbs]);
 
   function arquivoDe(caminho) {
     let rel;
     try { rel = decodeURIComponent(caminho); } catch { return null; }
-    const alvo = path.resolve(raizAbs, '.' + rel);
-    if (alvo !== raizAbs && !alvo.startsWith(raizAbs + path.sep)) return null;
-    try {
-      const st = fs.statSync(alvo);
-      if (st.isFile()) return alvo;
-      if (st.isDirectory()) {
-        const indice = path.join(alvo, 'index.html');
-        return fs.existsSync(indice) ? indice : null;
-      }
-    } catch { /* não existe */ }
+    for (const base of raizes) {
+      const alvo = path.resolve(base, '.' + rel);
+      if (alvo !== base && !alvo.startsWith(base + path.sep)) return null;
+      try {
+        const st = fs.statSync(alvo);
+        if (st.isFile()) return alvo;
+        if (st.isDirectory()) {
+          const indice = path.join(alvo, 'index.html');
+          if (fs.existsSync(indice)) return indice;
+        }
+      } catch { /* não existe nesta camada */ }
+    }
     return null;
   }
 

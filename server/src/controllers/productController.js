@@ -489,7 +489,7 @@ export async function getProductsStatus(req, res) {
       return res.json({});
     }
 
-  const idList = ids.split(',').map(Number).filter(function (n) { return !isNaN(n) && n > 0; });
+  const idList = String(ids).split(',').map(Number).filter(function (n) { return Number.isInteger(n) && n > 0 && n < 1e9; }).slice(0, 100);
 
   if (idList.length === 0) {
     return res.json({});
@@ -497,13 +497,14 @@ export async function getProductsStatus(req, res) {
 
   const placeholders = idList.map(function (_, i) { return '$' + (i + 1); }).join(',');
   const result = await pool.query(
-    `SELECT id, stock, is_active FROM products WHERE id IN (${placeholders})`,
+    `SELECT id, stock, is_active, price, compare_price FROM products WHERE id IN (${placeholders})`,
     idList
   );
 
+    // preco: valor de venda atual (o mesmo que o pedido cobra), para o carrinho conferir o que está na tela
     var statusMap = {};
     result.rows.forEach(function (row) {
-      statusMap[String(row.id)] = { stock: !!row.stock, is_active: row.is_active };
+      statusMap[String(row.id)] = { stock: !!row.stock, is_active: row.is_active, preco: Number(row.compare_price || row.price) };
     });
 
     res.json(statusMap);

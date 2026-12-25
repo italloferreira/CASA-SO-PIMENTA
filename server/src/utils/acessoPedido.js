@@ -48,12 +48,15 @@ export function chaveDaRequisicao(req) {
 /* Quem pode pagar e consultar o pedido:
    - admin: qualquer pedido;
    - pedido de conta (user_id): só o dono, logado;
-   - pedido de visitante (com nonce): quem tem a chave (link do e-mail ou da tela de confirmação);
+   - pedido de visitante (com nonce): quem tem a chave (link do e-mail ou da tela de confirmação), mesmo
+     depois de o pedido ser juntado a uma conta;
    - pedido antigo sem dono e sem nonce: qualquer cliente logado (a regra de antes da compra sem conta).
    Devolve 'ok', 'sessao' (precisa estar logado: sessão vencida ou ausente) ou 'negado'. */
 export function acessoAoPedido(req, order) {
   const user = req && req.user;
   if (user && user.role === 'admin') return 'ok';
+  // pedido feito sem conta e depois juntado a uma conta: o link do e-mail (com a chave) continua valendo
+  if (order.guest_access_nonce && chaveConfere(order, chaveDaRequisicao(req))) return 'ok';
   if (order.user_id) {
     if (!user) return 'sessao';
     return Number(order.user_id) === Number(user.id) ? 'ok' : 'negado';
@@ -71,6 +74,6 @@ export function enderecoDoSite() {
 /* Link "Acompanhar pedido": com chave para visitante; sem chave (página pede login) para pedido de conta. */
 export function linkAcompanharPedido(order) {
   const base = enderecoDoSite() + '/site/pages/pedidos/detalhe/index.html?id=' + Number(order.id);
-  if (order.user_id || !order.guest_access_nonce) return base;
+  if (!order.guest_access_nonce) return base;
   return base + '#chave=' + chaveDoPedido(order.id, order.guest_access_nonce);
 }

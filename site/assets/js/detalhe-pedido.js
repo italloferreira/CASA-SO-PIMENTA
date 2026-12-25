@@ -391,6 +391,7 @@
       })
       .then(function (pedido) {
         conteudo.innerHTML = renderDetalhe(pedido);
+        oferecerConta(pedido, chave);
 
         /* Cancel button handler */
         var btnCancelar = document.getElementById('btnCancelarPedido');
@@ -406,6 +407,20 @@
           ? '<div class="pedidos-vazio"><h2>Pedido não encontrado</h2><p>Este link não abre nenhum pedido. Confira se copiou o link inteiro do e-mail de confirmação.</p><a href="/site/pages/index.html">Voltar para a loja</a></div>'
           : '<div class="pedidos-vazio"><h2>Pedido não encontrado</h2><p>Não foi possível carregar os detalhes deste pedido.</p><a href="/site/pages/pedidos/index.html">Voltar para Meus Pedidos</a></div>';
       });
+  }
+
+  /* Pedido feito sem conta (aberto pelo link com a chave): sem login, oferece criar a conta com os dados do
+     pedido; logado, oferece juntar o pedido à conta. Pedido já numa conta: nada a oferecer. */
+  function oferecerConta(pedido, chave) {
+    var caixa = document.getElementById('contaDoPedido');
+    if (!caixa || !chave || !pedido || !pedido.visitante || pedido.na_conta) return;
+    if (!getUser()) {
+      if (typeof window.montarCaixaCriarConta === 'function') {
+        window.montarCaixaCriarConta(caixa, { pedidoId: pedido.id, chave: chave, email: pedido.email_mascarado });
+      }
+    } else if (typeof window.montarCaixaJuntarPedido === 'function') {
+      window.montarCaixaJuntarPedido(caixa, { pedidoId: pedido.id, chave: chave });
+    }
   }
 
   /* chave do pedido de visitante: /site/pages/pedidos/detalhe/index.html?id=<id>#chave=<chave>

@@ -512,6 +512,34 @@ const CAMPOS_PEDIDO_VISITANTE = [
   'total', 'coupon_code', 'coupon_discount', 'tracking_code', 'tracking_url', 'pickup_code', 'cancel_reason', 'items'
 ];
 
+// "an***@gmail.com": a página mostra para qual e-mail a conta seria criada, sem expor o endereço inteiro
+function mascararEmail(email) {
+  const m = /^([^@]{1,64})@(.+)$/.exec(String(email || '').trim());
+  if (!m) return null;
+  return m[1].slice(0, 2) + '***@' + m[2];
+}
+
+/* POST /api/orders/:id/vincular — cliente logado junta à conta um pedido que fez sem conta.
+   Precisa da chave do pedido (X-Chave-Pedido) E do mesmo e-mail na conta e no pedido: link vazado não
+   basta para alguém puxar o pedido de outra pessoa para a própria conta. */
+export async function vincularPedido(req, res) {
+  const naoEncontrado = () => res.status(404).json({ message: 'Pedido não encontrado.' });
+  const id = String(req.params.id || '');
+  if (!/^\d{1,9}$/.test(id)) return naoEncontrado();
+  const pedido = (await pool.query('SELECT * FROM orders WHERE id = $1', [Number(id)])).rows[0];
+  if (!pedido || !chaveConfere(pedido, chaveDaRequisicao(req))) return naoEncontrado();
+  if (Number(pedido.user_id) === Number(req.user.id)) return res.json({ message: 'Este pedido já está na sua conta.', vinculado: true });
+  if (pedido.user_id) return res.status(409).json({ message: 'Este pedido já está em outra conta.', error_code: 'pedido_ja_vinculado' });
+  const usuario = (await pool.query('SELECT email FROM users WHERE id = $1', [req.user.id])).rows[0];
+  const mesmo = usuario && String(usuario.email || '').trim().toLowerCase() === String(pedido.customer_email || '').trim().toLowerCase();
+  if (!mesmo) {
+    return res.status(403).json({ message: 'Este pedido foi feito com outro e-mail. Entre na conta com o mesmo e-mail do pedido.', error_code: 'email_diferente' });
+  }
+  const r = await pool.query('UPDATE orders SET user_id = $1, updated_at = CURRENT_TIMESTAMP WHERE id = $2 AND user_id IS NULL', [req.user.id, pedido.id]);
+  if (r.rowCount !== 1) return res.status(409).json({ message: 'Este pedido já está em outra conta.', error_code: 'pedido_ja_vinculado' });
+  res.json({ message: 'Pedido juntado à sua conta.', vinculado: true });
+}
+
 export async function getGuestOrder(req, res) {
   const naoEncontrado = () => res.status(404).json({ message: 'Pedido não encontrado.' });
   try {
@@ -536,7 +564,7 @@ export async function getGuestOrder(req, res) {
         ) as items
       FROM orders o
       LEFT JOIN order_items oi ON oi.order_id = o.id
-      WHERE o.id = $1 AND o.user_id IS NULL AND o.guest_access_nonce IS NOT NULL
+      WHERE o.id = $1 AND o.guest_access_nonce IS NOT NULL
       GROUP BY o.id
     `, [Number(id)]);
 
@@ -546,6 +574,8 @@ export async function getGuestOrder(req, res) {
     const resposta = {};
     for (const campo of CAMPOS_PEDIDO_VISITANTE) resposta[campo] = order[campo];
     resposta.visitante = true;
+    resposta.na_conta = !!order.user_id; // já juntado a uma conta (a página não oferece criar conta de novo)
+    resposta.email_mascarado = mascararEmail(order.customer_email);
     res.set('Cache-Control', 'no-store');
     res.json(resposta);
   } catch (err) {

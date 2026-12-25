@@ -77,7 +77,10 @@ window.carregarDisponibilidade = function (callback) {
   var pending = 0;
   function done() {
     pending--;
-    if (pending <= 0 && callback) callback();
+    if (pending <= 0) {
+      atualizarPrecosDoCarrinho();
+      if (callback) callback();
+    }
   }
 
   if (productIds.length > 0) {
@@ -106,6 +109,36 @@ window.carregarDisponibilidade = function (callback) {
     if (callback) callback();
   }
 };
+
+/* O preço guardado no carrinho pode ser de antes (página pronta gerada horas atrás, carrinho de ontem).
+   Com o preço atual vindo da conferência de disponibilidade (servidor novo), o carrinho passa a mostrar o
+   valor que o pedido vai cobrar e avisa o cliente. precosAtualizados: [{ nome, de, para }] desta visita. */
+window.precosAtualizados = [];
+function atualizarPrecosDoCarrinho() {
+  var carrinho = lerCarrinho();
+  var mudou = false;
+  carrinho.forEach(function (item) {
+    var status = window.disponibilidadeCache[chaveItemCarrinho(item)];
+    if (!status || status.preco === undefined || status.preco === null) return;
+    var novo = Number(status.preco);
+    var atual = Number(item.valor);
+    if (!isFinite(novo) || novo <= 0 || Math.abs(novo - atual) < 0.005) return;
+    window.precosAtualizados.push({ nome: item.nome, de: atual, para: novo });
+    item.valor = novo.toFixed(2);
+    mudou = true;
+  });
+  if (mudou) salvarCarrinho(carrinho);
+}
+
+function htmlAvisoPrecos() {
+  if (!window.precosAtualizados.length) return '';
+  var fmt = function (v) { return 'R$ ' + Number(v).toFixed(2).replace('.', ','); };
+  return '<div class="aviso-preco-atualizado" role="status" style="background:#fff7e6;color:#8a5a00;padding:10px 12px;border-radius:8px;margin:0 0 12px;font-size:13px;">' +
+    window.precosAtualizados.map(function (p) {
+      return 'O preço de <strong>' + escapeHtml(p.nome) + '</strong> mudou de ' + fmt(p.de) + ' para ' + fmt(p.para) + '.';
+    }).join('<br>') + '</div>';
+}
+window.htmlAvisoPrecos = htmlAvisoPrecos;
 
 function estaDisponivel(item) {
   var status = window.disponibilidadeCache[chaveItemCarrinho(item)];
@@ -318,7 +351,7 @@ window.renderizarCarrinho = function () {
     `;
   });
 
-  produtoCarrinho.innerHTML = html;
+  produtoCarrinho.innerHTML = htmlAvisoPrecos() + html;
   totalCarrinho.textContent = 'R$ ' + totalGeral.toFixed(2).replace('.', ',');
   carrinhoMudouParaOFrete();
 };

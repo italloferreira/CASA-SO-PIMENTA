@@ -199,7 +199,7 @@ document.addEventListener('DOMContentLoaded', function () {
     if (typeof atualizarEnderecoNaBarra === 'function') atualizarEnderecoNaBarra('kit', kit);
 
     if (window.aplicarSeoItem) {
-      window.aplicarSeoItem({
+      window.aplicarSeoItem(window.itemSeoDoKit ? window.itemSeoDoKit(kit) : {
         tipo: 'kit',
         id: kit.id,
         slug: kit.slug,
@@ -298,17 +298,24 @@ document.addEventListener('DOMContentLoaded', function () {
     }
   } catch (e) { /* segue para o fetch */ }
 
-  // até a resposta chegar, o container mostra o skeleton que já vem no HTML
+  // página pronta (gerada na publicação): desenha na hora com os dados que vieram dentro da página;
+  // a API confere em seguida e só redesenha se mudou algo que o cliente vê (preço, estoque, fotos...)
+  var pronto = typeof window.itemPronto === 'function' ? window.itemPronto('kit', kitId) : null;
+  if (pronto && !kitValido(pronto)) pronto = null;
+  if (pronto) renderizarKit(pronto);
+
+  // até a resposta chegar, o container mostra o skeleton que já vem no HTML (ou a página pronta)
   buscarKit(kitId)
     .then(function (kit) {
       try {
         localStorage.setItem(chaveCache, JSON.stringify(kit));
         localStorage.setItem(chaveTempo, String(tempoAgora));
       } catch (e) { /* sem espaço no localStorage: fica sem cache */ }
-      renderizarKit(kit);
+      if (!pronto || window.mudouParaOCliente(pronto, kit)) renderizarKit(kit);
     })
     .catch(function (erro) {
       if (erro && erro.message === 'kit-inexistente') kitNaoEncontrado(container);
+      else if (pronto) return; // API fora do ar: fica a página pronta (o checkout confere preço e estoque)
       else container.innerHTML = typeof htmlTentarDeNovo === 'function'
         ? htmlTentarDeNovo('Não foi possível carregar o kit.')
         : '<p class="erro-produto">Não foi possível carregar o kit.</p>';

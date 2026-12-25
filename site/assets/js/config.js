@@ -385,6 +385,35 @@ var API_BASE_URL = (function () {
   }
 })();
 
+/* ===== Páginas prontas (scripts/gerar-paginas.mjs) =====
+   Na publicação, a Vercel gera uma página para cada produto e kit com os dados dele dentro, em
+   <script type="application/json" id="item-pronto">{"tipo": "produto"|"kit", "item": {...}}</script>
+   (os mesmos campos de /api/products/:id e /api/kits/:id). A página desenha na hora com esses dados, sem
+   esperar a API (que pode estar dormindo), e depois confere com a API. itemPronto devolve o item só se ele
+   for o mesmo do endereço; mudouParaOCliente diz se a resposta da API muda algo que o cliente vê. */
+window.itemPronto = function (tipo, chave) {
+  try {
+    var el = typeof document !== 'undefined' && document && document.getElementById ? document.getElementById('item-pronto') : null;
+    if (!el) return null;
+    var dados = JSON.parse(el.textContent || 'null');
+    if (!dados || dados.tipo !== tipo || !dados.item || dados.item.id == null) return null;
+    var item = dados.item;
+    if (String(item.id) !== String(chave) && String(item.slug) !== String(chave)) return null;
+    return item;
+  } catch (e) {
+    return null; // página pronta com dados estragados: segue o caminho normal (API)
+  }
+};
+
+window.mudouParaOCliente = function (antes, depois) {
+  if (!antes || !depois) return true;
+  var campos = ['id', 'slug', 'name', 'price', 'compare_price', 'stock', 'is_active', 'description', 'ingredients', 'image_url', 'images', 'items', 'category_slug', 'weight'];
+  for (var i = 0; i < campos.length; i++) {
+    if (JSON.stringify(antes[campos[i]] === undefined ? null : antes[campos[i]]) !== JSON.stringify(depois[campos[i]] === undefined ? null : depois[campos[i]])) return true;
+  }
+  return false;
+};
+
 /* ===== Endereços das páginas de produto e de kit =====
    Endereço amigável: /produto/<slug> e /kit/<slug>. Na Vercel (produção e previews *.vercel.app), os
    rewrites do vercel.json servem neles as páginas de detalhe, que leem o slug do caminho.

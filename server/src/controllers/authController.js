@@ -8,6 +8,7 @@ import { getMailFrom } from '../utils/mailFrom.js';
 import { sendMail, isMailConfigured } from '../utils/mailer.js';
 import { esquecerSessao, versaoDaSessao } from '../middlewares/authMiddleware.js';
 import { gravarCookieSessao, apagarCookieSessao } from '../utils/cookieSessao.js';
+import { chaveConfere, chaveDaRequisicao } from '../utils/acessoPedido.js';
 
 export async function register(req, res) {
   const { name, email, password, phone } = req.body;
@@ -51,6 +52,72 @@ export async function register(req, res) {
     id: result.rows[0].id,
     message: 'Usuário cadastrado com sucesso.'
   });
+}
+
+/* POST /api/auth/conta-do-pedido — compra sem conta: "Crie sua conta, só falta a senha".
+   Corpo: { orderId, password, aceite_termos: true }; cabeçalho X-Chave-Pedido com a chave do pedido.
+   Nome, e-mail, telefone e endereço vêm do pedido. Cria a conta, junta ESTE pedido a ela e já entra.
+   E-mail que já tem conta: 409 (o cliente entra e junta o pedido em POST /api/orders/:id/vincular).
+   Só junta o pedido cuja chave foi apresentada: pedidos antigos com o mesmo e-mail não são juntados, porque
+   o cadastro não confirma o e-mail (alguém poderia criar conta com o e-mail de outra pessoa). */
+export async function criarContaDoPedido(req, res) {
+  const { orderId, password, aceite_termos: aceite } = req.body || {};
+  const naoEncontrado = () => res.status(404).json({ message: 'Pedido não encontrado.' });
+  if (!/^\d{1,9}$/.test(String(orderId || ''))) return naoEncontrado();
+  if (aceite !== true) {
+    return res.status(400).json({ message: 'Para criar a conta, aceite os Termos de Uso e a Política de Privacidade.' });
+  }
+  if (typeof password !== 'string' || password.length < 8 || password.length > 200) {
+    return res.status(400).json({ message: 'A senha deve ter no mínimo 8 caracteres.' });
+  }
+
+  const pedido = (await pool.query('SELECT * FROM orders WHERE id = $1', [Number(orderId)])).rows[0];
+  if (!pedido || !chaveConfere(pedido, chaveDaRequisicao(req))) return naoEncontrado();
+  if (pedido.user_id) {
+    return res.status(409).json({ message: 'Este pedido já está numa conta. Entre para ver.', error_code: 'pedido_ja_vinculado' });
+  }
+  const email = String(pedido.customer_email || '').trim();
+  if (!email) return res.status(400).json({ message: 'Este pedido não tem e-mail para criar a conta.' });
+
+  const existe = await pool.query('SELECT id FROM users WHERE lower(trim(email)) = lower($1)', [email]);
+  if (existe.rows.length > 0) {
+    return res.status(409).json({
+      message: 'Já existe uma conta com o e-mail ' + email + '. Entre nela para juntar este pedido.',
+      error_code: 'email_ja_cadastrado'
+    });
+  }
+
+  const hash = await bcrypt.hash(password, 10);
+  const client = await pool.connect();
+  let usuario;
+  try {
+    await client.query('BEGIN');
+    const entrega = pedido.delivery_type === 'delivery';
+    usuario = (await client.query(`
+      INSERT INTO users (name, email, password, phone, cep, address, city, state)
+      VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+      RETURNING *
+    `, [
+      pedido.customer_name, email, hash, pedido.customer_phone || null,
+      entrega ? pedido.cep : null, entrega ? pedido.address : null, entrega ? pedido.city : null, entrega ? pedido.state : null
+    ])).rows[0];
+    const ligado = await client.query('UPDATE orders SET user_id = $1, updated_at = CURRENT_TIMESTAMP WHERE id = $2 AND user_id IS NULL', [usuario.id, pedido.id]);
+    if (ligado.rowCount !== 1) throw Object.assign(new Error('pedido mudou'), { status: 409 });
+    await client.query('COMMIT');
+  } catch (err) {
+    await client.query('ROLLBACK').catch(() => {});
+    if (err.code === '23505') {
+      return res.status(409).json({ message: 'Já existe uma conta com este e-mail. Entre nela para juntar este pedido.', error_code: 'email_ja_cadastrado' });
+    }
+    if (err.status === 409) return res.status(409).json({ message: 'Este pedido já está numa conta. Entre para ver.', error_code: 'pedido_ja_vinculado' });
+    throw err;
+  } finally {
+    client.release();
+  }
+
+  console.log('Conta criada a partir do pedido #' + pedido.id + ' (usuário ' + usuario.id + ').');
+  res.status(201);
+  sendSession(res, usuario);
 }
 
 const MAX_LOGIN_ATTEMPTS = 5;

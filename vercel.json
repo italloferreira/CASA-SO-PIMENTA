@@ -1,4 +1,7 @@
 {
+  "buildCommand": "node scripts/gerar-paginas.mjs",
+  "installCommand": "echo sem-dependencias",
+  "outputDirectory": ".",
   "redirects": [
     { "source": "/", "destination": "/site/pages/index.html", "permanent": true },
     { "source": "/site/pages/produtos/pimentas/index.html", "destination": "/site/pages/produtos/molhos/index.html", "permanent": true },

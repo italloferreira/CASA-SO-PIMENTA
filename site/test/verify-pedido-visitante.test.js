@@ -22,7 +22,7 @@ const PEDIDO = {
   items: [{ item_name: 'Kit de Natal', quantity: 1, unit_price: 99.9, total: 99.9 }], visitante: true
 };
 
-function montar({ search = '?id=321', hash = '', logado = false, resposta = PEDIDO, status = 200, siteSettings = undefined } = {}) {
+function montar({ search = '?id=321', hash = '', logado = false, resposta = PEDIDO, status = 200, siteSettings = undefined, caixas = null } = {}) {
   const els = {};
   const el = (id) => (els[id] = els[id] || { id, innerHTML: '', style: {}, textContent: '', addEventListener() {} });
   const voltar = { classList: { contains: (c) => c === 'btn-voltar' }, href: '/site/pages/pedidos/index.html', innerHTML: '', setAttribute(n, v) { this[n] = v; } };
@@ -32,6 +32,8 @@ function montar({ search = '?id=321', hash = '', logado = false, resposta = PEDI
   const ctx = {
     API_BASE_URL: 'http://api.teste',
     siteSettings,
+    montarCaixaCriarConta: caixas ? (alvo, op) => caixas.push(['criar', op]) : undefined,
+    montarCaixaJuntarPedido: caixas ? (alvo, op) => caixas.push(['juntar', op]) : undefined,
     location: { search, hash },
     localStorage: { getItem: (k) => armazenamento[k] ?? null },
     URLSearchParams,
@@ -125,4 +127,42 @@ test('chave com formato inválido no link é ignorada (não vai para a API)', as
   await tick();
   assert.equal(p.chamadas.length, 0);
   assert.match(p.el('detalheConteudo').innerHTML, /Faça login/);
+});
+
+test('pedido feito sem conta: sem login oferece "Crie sua conta"; logado oferece juntar; já na conta, nada', async () => {
+  const comEmail = Object.assign({}, PEDIDO, { email_mascarado: 'an***@teste.com', na_conta: false });
+  const a = [];
+  montar({ hash: '#chave=' + CHAVE, resposta: comEmail, caixas: a });
+  await tick();
+  assert.equal(a.length, 1);
+  assert.equal(a[0][0], 'criar');
+  assert.deepEqual(JSON.parse(JSON.stringify(a[0][1])), { pedidoId: 321, chave: CHAVE, email: 'an***@teste.com' });
+
+  const b = [];
+  montar({ hash: '#chave=' + CHAVE, resposta: comEmail, logado: true, caixas: b });
+  await tick();
+  assert.equal(b.length, 1);
+  assert.equal(b[0][0], 'juntar');
+
+  const c = [];
+  montar({ hash: '#chave=' + CHAVE, resposta: Object.assign({}, comEmail, { na_conta: true }), caixas: c });
+  await tick();
+  assert.equal(c.length, 0, 'pedido já numa conta: nada a oferecer');
+
+  const d = [];
+  montar({ logado: true, resposta: Object.assign({}, PEDIDO, { visitante: undefined }), caixas: d });
+  await tick();
+  assert.equal(d.length, 0, 'pedido de conta (sem chave): nada a oferecer');
+});
+
+test('login: depois de entrar, volta para a página do pedido só nesse formato (sem redirecionamento aberto)', () => {
+  const fonte = readFileSync(path.join(SITE_DIR, 'assets/js/login.js'), 'utf-8');
+  const m = /redirect && (\/\^pedidos.*?\$\/)\.test\(redirect\)/.exec(fonte);
+  assert.ok(m, 'login.js tem a regra de volta para o pedido');
+  const regra = eval(m[1]);
+  assert.ok(regra.test('pedidos/detalhe/index.html?id=321'));
+  assert.ok(regra.test('pedidos/detalhe/index.html?id=321#chave=' + CHAVE));
+  for (const ruim of ['https://evil.com', '//evil.com', 'pedidos/detalhe/index.html?id=1&x=//evil.com', '../admin/index.html', 'pedidos/detalhe/index.html?id=1#chave=curta']) {
+    assert.equal(regra.test(ruim), false, ruim);
+  }
 });
