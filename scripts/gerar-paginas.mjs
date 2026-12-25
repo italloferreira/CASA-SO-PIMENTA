@@ -17,7 +17,8 @@
    - /paginas-prontas.json com o resumo da geração.
    As regras de endereço e de SEO são as do próprio site: este script roda o config.js e o seo.js.
 
-   Se a API não responder: na produção a publicação FALHA (a Vercel mantém o site anterior no ar, com as
+   Espera a API acordar por até 5 minutos (na publicação da produção o Render costuma estar reiniciando a
+   API ao mesmo tempo). Se a API não responder: na produção a publicação FALHA (a Vercel mantém o site anterior no ar, com as
    páginas prontas dele); nos previews, publica sem páginas prontas. GERAR_PAGINAS=0 pula a geração.
    Nada é gravado pela metade: tudo é montado na memória e só então escrito.
 
@@ -55,7 +56,7 @@ export function lerOpcoes(argv = process.argv.slice(2), env = process.env) {
     saida: arg('saida') ? path.resolve(arg('saida')) : (env.VERCEL ? RAIZ : null),
     obrigatorio: argv.includes('--obrigatorio') || vercel === 'production',
     pular: env.GERAR_PAGINAS === '0',
-    prazoApiMs: Number(arg('prazo-api-ms') || env.GERAR_PAGINAS_PRAZO_MS || 150000)
+    prazoApiMs: Number(arg('prazo-api-ms') || env.GERAR_PAGINAS_PRAZO_MS || 300000)
   };
 }
 
@@ -187,7 +188,7 @@ async function emLotes(lista, tamanho, fn) {
 /* ---------------------------------------------------------------- geração */
 
 // Monta tudo na memória: { arquivos: Map(caminho relativo -> conteúdo), resumo }
-export async function gerar({ api, prazoApiMs = 150000, raiz = RAIZ }) {
+export async function gerar({ api, prazoApiMs = 300000, raiz = RAIZ }) {
   await esperarApi(api, prazoApiMs);
   const regras = carregarRegrasDoSite(api);
   const ler = (rel) => fs.readFileSync(path.join(raiz, rel), 'utf-8');
