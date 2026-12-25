@@ -55,3 +55,21 @@ export const pickupLimiter = rateLimit({
   standardHeaders: true,
   legacyHeaders: false
 });
+
+// compra sem conta: validar cupom sem login (impede testar códigos em série)
+export const couponValidateLimiter = rateLimit({
+  windowMs: 1 * 60 * 1000,
+  max: 15,
+  message: { success: false, message: 'Muitas tentativas de cupom. Aguarde um minuto.' },
+  standardHeaders: true,
+  legacyHeaders: false
+});
+
+// compra sem conta: página "acompanhar pedido" com a chave do link (impede testar chaves em série)
+export const guestOrderLimiter = rateLimit({
+  windowMs: 1 * 60 * 1000,
+  max: 30,
+  message: { message: 'Muitas consultas. Aguarde um momento.' },
+  standardHeaders: true,
+  legacyHeaders: false
+});

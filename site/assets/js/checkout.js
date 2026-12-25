@@ -99,18 +99,108 @@ function mostrarLoading(show) {
 }
 
 function redirecionarSessaoExpirada() {
+  if (ehVisitante()) {
+    alert('Não foi possível confirmar este pedido. Recarregue a página e tente de novo.');
+    return;
+  }
   localStorage.removeItem('csp_admin_user');
   window.location.href = '/site/pages/login/index.html?redirect=checkout&expired=1';
 }
 
-(function () {
-  if (!getUsuario()) {
-    window.location.href = '/site/pages/login/index.html?redirect=checkout';
-    return;
+/* ===== Compra sem conta =====
+   Sem login, o checkout funciona como visitante: o cliente digita nome, e-mail, telefone e CPF, e o
+   pedido ganha uma chave secreta (vem na resposta do pedido) que autoriza pagar e acompanhar só aquele
+   pedido. Quem tem conta continua podendo entrar (link no topo da identificação). */
+var DADOS_VISITANTE = 'csp_checkout_visitante';
+
+function ehVisitante() {
+  return !getUsuario();
+}
+
+/* cabeçalhos das chamadas do pedido: login (cliente) e/ou a chave do pedido (visitante) */
+function cabecalhosDoPedido(extra) {
+  var h = Object.assign({}, extra || {}, getAuthHeaders());
+  if (pedidoCriado && pedidoCriado.chave) h['X-Chave-Pedido'] = pedidoCriado.chave;
+  return h;
+}
+
+function linkAcompanharDoPedido() {
+  if (!pedidoCriado) return '/site/pages/pedidos/index.html';
+  var base = '/site/pages/pedidos/detalhe/index.html?id=' + encodeURIComponent(pedidoCriado.id);
+  return pedidoCriado.chave ? base + '#chave=' + encodeURIComponent(pedidoCriado.chave) : base;
+}
+
+function mostrarAcompanharPedido() {
+  var bloco = document.getElementById('confirmacaoAcompanhar');
+  var link = document.getElementById('linkAcompanharPedido');
+  var texto = document.getElementById('textoAcompanharPedido');
+  if (!bloco || !link || !pedidoCriado) return;
+  link.href = linkAcompanharDoPedido();
+  if (texto) {
+    texto.textContent = pedidoCriado.chave
+      ? 'Também enviamos este link para o seu e-mail. Guarde-o: ele mostra o seu pedido sem precisar de cadastro.'
+      : 'Você também acompanha o pedido em Minha conta > Meus pedidos.';
   }
-})();
+  bloco.style.display = '';
+}
+
+/* dados digitados pelo visitante sobrevivem a um recarregar da página (só nesta aba) */
+function guardarDadosVisitante() {
+  if (!ehVisitante()) return;
+  try {
+    sessionStorage.setItem(DADOS_VISITANTE, JSON.stringify({
+      nome: document.getElementById('inputNome').value,
+      email: document.getElementById('inputEmail').value,
+      telefone: document.getElementById('inputTelefone').value
+    }));
+  } catch (e) { /* sem sessionStorage: só não lembra */ }
+}
+
+function configurarVisitante() {
+  var banner = document.getElementById('bemVindoBanner');
+  if (banner) {
+    banner.classList.add('checkout-visitante');
+    banner.innerHTML = '<span>Comprando sem cadastro.</span>' +
+      '<a href="/site/pages/login/index.html?redirect=checkout">Já tem conta? Entrar</a>';
+  }
+  var seguro = document.querySelector('#etapa1 .panel-seguro');
+  if (seguro) seguro.innerHTML = '&#128274; Seus dados ficam protegidos';
+  ['inputNome', 'inputEmail', 'inputTelefone'].forEach(function (id) {
+    var campo = document.getElementById(id);
+    if (!campo) return;
+    campo.readOnly = false;
+    campo.style.background = '';
+    campo.style.color = '';
+    campo.addEventListener('input', guardarDadosVisitante);
+  });
+  var autocompletar = { inputNome: 'name', inputEmail: 'email', inputTelefone: 'tel' };
+  Object.keys(autocompletar).forEach(function (id) {
+    var campo = document.getElementById(id);
+    if (campo) campo.setAttribute('autocomplete', autocompletar[id]);
+  });
+  ['btnEditarDados', 'btnSalvarDados'].forEach(function (id) {
+    var b = document.getElementById(id);
+    if (b) b.style.display = 'none';
+  });
+  try {
+    var salvos = JSON.parse(sessionStorage.getItem(DADOS_VISITANTE) || 'null');
+    if (salvos) {
+      document.getElementById('inputNome').value = salvos.nome || '';
+      document.getElementById('inputEmail').value = salvos.email || '';
+      document.getElementById('inputTelefone').value = salvos.telefone || '';
+    }
+  } catch (e) { /* dados guardados inválidos: começa vazio */ }
+  // CEP digitado no carrinho já vem preenchido
+  var cep = '';
+  try { cep = localStorage.getItem('csp_cep') || ''; } catch (e) { cep = ''; }
+  if (/^\d{8}$/.test(cep)) preencherEntrega({ cep: cep.replace(/(\d{5})(\d{3})/, '$1-$2') });
+}
 
 function carregarPerfil() {
+  if (ehVisitante()) {
+    configurarVisitante();
+    return;
+  }
   var banner = document.getElementById('bemVindoTexto');
   var usuario = getUsuario();
   if (usuario) {
@@ -414,7 +504,14 @@ window.aplicarCupom = function () {
   fetch(API + '/api/coupons/validate', {
     method: 'POST',
     headers: Object.assign({ 'Content-Type': 'application/json' }, getAuthHeaders()), credentials: 'include',
-    body: JSON.stringify({ code: codigo, subtotal: subtotal, cpf: cpfDigitado() })
+    body: JSON.stringify({
+      code: codigo,
+      subtotal: subtotal,
+      cpf: cpfDigitado(),
+      // visitante: a regra de 1 uso por pessoa confere e-mail e telefone (cliente logado: dados da conta)
+      email: document.getElementById('inputEmail').value.trim(),
+      phone: document.getElementById('inputTelefone').value.trim()
+    })
   })
     .then(function (r) { return r.json(); })
     .then(function (data) {
@@ -995,7 +1092,12 @@ function obterPedido(pedido) {
     .then(function (r) { return r.json(); })
     .then(function (data) {
       if (!data.success) throw Object.assign(new Error(data.message || 'Erro ao criar pedido.'), { dados: data });
-      pedidoCriado = { id: data.order.id, total: Number(data.order.total), assinatura: JSON.stringify(pedido.payload) };
+      pedidoCriado = {
+        id: data.order.id,
+        total: Number(data.order.total),
+        assinatura: JSON.stringify(pedido.payload),
+        chave: data.order.access_key || null // compra sem conta: autoriza pagar e acompanhar este pedido
+      };
       pedidoCriado.compra = dadosDaCompra(pedido.payload); // para o evento de compra (pixels)
       return pedidoCriado;
     });
@@ -1051,7 +1153,7 @@ window.enviarPagamentoCartao = async function (dados) {
     if (regDate) body.registration_date = regDate;
     var res = await fetch(API + '/api/payments/process-card', {
       method: 'POST',
-      headers: Object.assign({ 'Content-Type': 'application/json' }, getAuthHeaders()), credentials: 'include',
+      headers: cabecalhosDoPedido({ 'Content-Type': 'application/json' }), credentials: 'include',
       body: JSON.stringify(body)
     });
     var data = await res.json();
@@ -1095,7 +1197,7 @@ async function enviarPagamentoPix() {
   try {
     var res = await fetch(API + '/api/payments/process-pix', {
       method: 'POST',
-      headers: Object.assign({ 'Content-Type': 'application/json' }, getAuthHeaders()), credentials: 'include',
+      headers: cabecalhosDoPedido({ 'Content-Type': 'application/json' }), credentials: 'include',
       body: JSON.stringify({
         orderId: pedidoCriado.id,
         email: document.getElementById('inputEmail').value.trim(),
@@ -1149,6 +1251,7 @@ async function enviarPagamentoPix() {
       mostrarWhatsAppConfirmacao();
     }
 
+    mostrarAcompanharPedido();
     iniciarPollingPix(data.paymentId, data.expiresAt);
   } catch (e) {
     mostrarLoading(false);
@@ -1168,7 +1271,7 @@ function iniciarPollingPix(paymentId, expiraEm) {
   pixPollingInterval = setInterval(async function () {
     try {
       var res = await fetch(API + '/api/payments/status/' + paymentId, {
-        headers: getAuthHeaders(),
+        headers: cabecalhosDoPedido(),
         credentials: 'include'
       });
       var data = await res.json();
@@ -1269,6 +1372,8 @@ function mostrarTelaConfirmacao(dados) {
   if (deliveryType === 'negotiate') {
     mostrarWhatsAppConfirmacao();
   }
+
+  mostrarAcompanharPedido();
 
   if (dados.metodo === 'cartao') {
     document.getElementById('confirmacaoPagamento').textContent = 'Cart\u00e3o de Cr\u00e9dito - Pago';
@@ -1580,7 +1685,7 @@ function dadosDaCompra(payload) {
 
 function rastrearInicioCheckout() {
   try {
-    if (typeof window.rastrear !== 'function' || !getUsuario()) return;
+    if (typeof window.rastrear !== 'function') return; // visitante também (compra sem conta)
     var carrinho = getCarrinho();
     if (carrinho.length > 0) window.rastrear('begin_checkout', { itens: carrinho });
   } catch (e) { /* ignora */ }

@@ -8,25 +8,29 @@ import {
   getMyOrderById,
   updateOrderStatus,
   confirmPickup,
-  cancelMyOrder
+  cancelMyOrder,
+  getGuestOrder
 } from '../controllers/orderController.js';
 
 import { calculateShipping } from '../controllers/shippingController.js';
 
 import { authMiddleware, adminMiddleware, optionalAuth } from '../middlewares/authMiddleware.js';
-import { orderLimiter, shippingLimiter, pickupLimiter } from '../middlewares/rateLimiter.js';
+import { orderLimiter, shippingLimiter, pickupLimiter, guestOrderLimiter } from '../middlewares/rateLimiter.js';
 
 const router = Router();
 
 router.post('/', optionalAuth, orderLimiter, createOrder);
 router.get('/my', authMiddleware, getMyOrders);
 router.get('/my/:id', authMiddleware, getMyOrderById);
+// compra sem conta: pedido de visitante pela chave do link (cabeçalho X-Chave-Pedido)
+router.get('/acompanhar/:id', guestOrderLimiter, getGuestOrder);
 router.get('/', authMiddleware, adminMiddleware, listOrders);
 router.get('/:id', authMiddleware, adminMiddleware, getOrderById);
 router.patch('/:id/status', authMiddleware, adminMiddleware, updateOrderStatus);
 router.post('/:id/confirm-pickup', authMiddleware, adminMiddleware, pickupLimiter, confirmPickup);
 router.post('/:id/cancel', authMiddleware, cancelMyOrder);
 
-router.post('/calculate-shipping', authMiddleware, shippingLimiter, calculateShipping);
+// frete pelo CEP sem login (carrinho e checkout de visitante); limite por IP e cotação guardada por CEP + peso
+router.post('/calculate-shipping', shippingLimiter, calculateShipping);
 
 export default router;

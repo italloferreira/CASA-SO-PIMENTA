@@ -101,7 +101,7 @@ function carregarKitsSemelhantes(kitId) {
   lista.innerHTML = skeletonKitsSemelhantes(4);
   secao.hidden = false;
 
-  return fetch((window.API_BASE_URL || 'http://localhost:3333') + '/api/kits/' + encodeURIComponent(kitId) + '/similar?limit=8')
+  return (typeof buscarCatalogo === 'function' ? buscarCatalogo : fetch)((window.API_BASE_URL || 'http://localhost:3333') + '/api/kits/' + encodeURIComponent(kitId) + '/similar?limit=8')
     .then(function (r) {
       // erro ou API sem o endpoint (deploy antigo): a seção apenas não aparece
       if (!r.ok) throw new Error('HTTP ' + r.status);
@@ -138,7 +138,7 @@ function chaveDoKit() {
    Depois que a API nova estiver no ar, esse caminho deixa de ser usado. */
 function buscarKit(chave) {
   var API = window.API_BASE_URL || 'http://localhost:3333';
-  return fetch(API + '/api/kits/' + encodeURIComponent(chave))
+  return (typeof buscarCatalogo === 'function' ? buscarCatalogo : fetch)(API + '/api/kits/' + encodeURIComponent(chave))
     .then(function (r) {
       if (r.status === 404) throw new Error('kit-inexistente');
       if (!r.ok) throw new Error('HTTP ' + r.status);
@@ -149,7 +149,7 @@ function buscarKit(chave) {
     })
     .catch(function (erro) {
       if (/^\d+$/.test(String(chave)) || (erro && erro.message === 'kit-inexistente')) throw erro;
-      return fetch(API + '/api/kits')
+      return (typeof buscarCatalogo === 'function' ? buscarCatalogo : fetch)(API + '/api/kits')
         .then(function (r) {
           if (!r.ok) throw erro;
           return r.json();
@@ -195,6 +195,8 @@ document.addEventListener('DOMContentLoaded', function () {
     if (String(kit.id) !== String(kitId)) {
       semelhantes.then(function (respondeu) { if (!respondeu) carregarKitsSemelhantes(kit.id); });
     }
+
+    if (typeof atualizarEnderecoNaBarra === 'function') atualizarEnderecoNaBarra('kit', kit);
 
     if (window.aplicarSeoItem) {
       window.aplicarSeoItem({
@@ -307,7 +309,9 @@ document.addEventListener('DOMContentLoaded', function () {
     })
     .catch(function (erro) {
       if (erro && erro.message === 'kit-inexistente') kitNaoEncontrado(container);
-      else container.innerHTML = '<p class="erro-produto">Não foi possível carregar o kit.</p>';
+      else container.innerHTML = typeof htmlTentarDeNovo === 'function'
+        ? htmlTentarDeNovo('Não foi possível carregar o kit.')
+        : '<p class="erro-produto">Não foi possível carregar o kit.</p>';
     });
 });
 

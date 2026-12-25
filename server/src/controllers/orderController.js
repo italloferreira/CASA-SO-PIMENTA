@@ -1,9 +1,8 @@
 import { adminNewOrderEmail, customerOrderConfirmationEmail, orderStatusChangeEmail } from '../utils/emailTemplates.js';
 import { pool } from '../database/connection.js';
 import { canTransition, isValidStatusForType } from '../config/orderStatusMachine.js';
-import { selectBox } from '../config/boxes.js';
-import { getAccessToken } from './melhorEnvioController.js';
-import { calculateCartWeight } from '../utils/cartWeight.js';
+import { freteDoPedido } from './shippingController.js';
+import { novoNonce, chaveDoPedido, chaveConfere, chaveDaRequisicao, linkAcompanharPedido } from '../utils/acessoPedido.js';
 import { getMailFrom } from '../utils/mailFrom.js';
 import { sendMail } from '../utils/mailer.js';
 import { calcularValorPagamento, buscarDescontoPixPercent } from '../utils/valorPagamento.js';
@@ -13,71 +12,6 @@ import crypto from 'crypto';
 
 function generatePickupCode() {
   return String(crypto.randomInt(100000, 999999));
-}
-
-const MELHOR_ENVIO_API = process.env.MELHOR_ENVIO_ENV === 'production'
-  ? 'https://melhorenvio.com.br'
-  : 'https://sandbox.melhorenvio.com.br';
-const ORIGIN_CEP = (process.env.ORIGIN_CEP || '').replace(/\D/g, '');
-
-async function recalculateShipping(items, destCep, client) {
-  const dest = destCep.replace(/\D/g, '');
-  if (dest.length !== 8 || !ORIGIN_CEP || ORIGIN_CEP.length !== 8) {
-    return null;
-  }
-
-  const token = await getAccessToken();
-  if (!token) return null;
-
-  const totalWeight = await calculateCartWeight(client, items);
-
-  const box = selectBox(Math.max(totalWeight, 0.1));
-
-  try {
-    const meResponse = await fetch(`${MELHOR_ENVIO_API}/api/v2/me/shipment/calculate`, {
-      method: 'POST',
-      headers: {
-        'Accept': 'application/json',
-        'Content-Type': 'application/json',
-        'Authorization': `Bearer ${token}`,
-        'User-Agent': 'CasaSoPimenta (casasopimenta@gmail.com)'
-      },
-      body: JSON.stringify({
-        from: { postal_code: ORIGIN_CEP },
-        to: { postal_code: dest },
-        package: {
-          width: box.width,
-          height: box.height,
-          length: box.length,
-          weight: Math.max(totalWeight, 0.1)
-        },
-        options: { receipt: false, own_hand: false },
-        services: '1,2'
-      })
-    });
-
-    if (!meResponse.ok) return null;
-
-    const meData = await meResponse.json();
-    let cheapest = null;
-
-    for (const service of meData) {
-      if (service.error) continue;
-      const price = Number(service.price);
-      if (!cheapest || price < cheapest.price) {
-        cheapest = {
-          service: service.id === 2 ? 'SEDEX' : 'PAC',
-          price,
-          delivery_time: Number(service.delivery_time) || 0
-        };
-      }
-    }
-
-    return cheapest ? cheapest.price : null;
-  } catch (err) {
-    console.error('Erro ao recalcular frete:', err.message);
-    return null;
-  }
 }
 
 const VALID_DELIVERY_TYPES = ['delivery', 'pickup', 'negotiate'];
@@ -128,6 +62,13 @@ export async function createOrder(req, res) {
   if (effectiveDeliveryType === 'delivery' && !cep) {
     return res.status(400).json({
       message: 'CEP é obrigatório para entrega.'
+    });
+  }
+
+  // compra sem conta: o e-mail é por onde o cliente recebe a confirmação e o link do pedido
+  if (!req.user && !/^[^\s@]{1,64}@[^\s@]{1,255}\.[^\s@]{2,}$/.test(String(customer_email || '').trim())) {
+    return res.status(400).json({
+      message: 'Informe um e-mail válido para receber a confirmação do pedido.'
     });
   }
 
@@ -209,13 +150,16 @@ export async function createOrder(req, res) {
       }
     }
 
+    // frete do serviço escolhido na tela (PAC ou SEDEX), cotado de novo no servidor como na tela
     let serverDeliveryFee = 0;
+    let servicoDoFrete = null;
     if (effectiveDeliveryType === 'delivery') {
-      const calculatedFee = await recalculateShipping(items, cep, client);
-      if (calculatedFee === null) {
-        throw Object.assign(new Error('Não foi possível calcular o frete. Tente novamente.'), { status: 400 });
+      const frete = await freteDoPedido(items, cep, shipping_service, client);
+      if (frete.erro) {
+        throw Object.assign(new Error(frete.erro), { status: 400 });
       }
-      serverDeliveryFee = calculatedFee;
+      serverDeliveryFee = frete.valor;
+      servicoDoFrete = frete.servico;
     }
     const deliveryFeeValue = serverDeliveryFee;
     const boxAmountValue = Number(box_amount_raw) || 0;
@@ -269,13 +213,14 @@ export async function createOrder(req, res) {
         total_weight, selected_box, shipping_service,
         shipping_amount, box_amount,
         notes, payment_method,
-        coupon_id, coupon_code, coupon_discount
+        coupon_id, coupon_code, coupon_discount,
+        guest_access_nonce
       )
       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10,
               $11, $12, $13, $14, $15,
               $16, $17, $18, $19, $20, $21, $22,
-              $23, $24, $25)
-      RETURNING id, total, subtotal, delivery_fee, status,
+              $23, $24, $25, $26)
+      RETURNING id, user_id, guest_access_nonce, total, subtotal, delivery_fee, status,
                 payment_method, delivery_type, created_at,
                 coupon_code, coupon_discount
     `, [
@@ -296,14 +241,17 @@ export async function createOrder(req, res) {
       total,
       total_weight || null,
       selected_box || null,
-      shipping_service || null,
-      shipping_amount || null,
+      // serviço e valor do frete que o servidor cotou (não os que vieram da tela)
+      effectiveDeliveryType === 'delivery' ? servicoDoFrete : (shipping_service || null),
+      effectiveDeliveryType === 'delivery' ? serverDeliveryFee : null,
       boxAmountValue || null,
       notes || null,
       formaPagamento,
       couponData ? couponData.id : null,
       couponData ? couponData.code : null,
-      couponData ? couponData.discount : 0
+      couponData ? couponData.discount : 0,
+      // pedido de visitante ganha a chave de acesso (pedido de conta usa o login)
+      req.user?.id ? null : novoNonce()
     ]);
 
     const orderId = orderResult.rows[0].id;
@@ -352,7 +300,8 @@ export async function createOrder(req, res) {
         total: valor.total,
         coupon_code: orderData.coupon_code,
         coupon_discount: valor.descontoCupom,
-        pix_discount: valor.descontoPix
+        pix_discount: valor.descontoPix,
+        acompanhar_url: linkAcompanharPedido(orderData)
       };
 
       const fromAddr = getMailFrom();
@@ -397,7 +346,9 @@ export async function createOrder(req, res) {
         city,
         state,
         coupon_code: orderData.coupon_code,
-        coupon_discount: orderData.coupon_discount ? Number(orderData.coupon_discount) : 0
+        coupon_discount: orderData.coupon_discount ? Number(orderData.coupon_discount) : 0,
+        // compra sem conta: só nesta resposta (e no link do e-mail) o cliente recebe a chave do pedido
+        access_key: orderData.guest_access_nonce ? chaveDoPedido(orderData.id, orderData.guest_access_nonce) : undefined
       }
     });
   } catch (err) {
@@ -542,6 +493,58 @@ export async function getMyOrderById(req, res) {
     res.json(order);
   } catch (err) {
     console.error('Erro ao buscar pedido:', err);
+    res.status(500).json({ message: 'Erro ao buscar pedido.' });
+  }
+}
+
+/* GET /api/orders/acompanhar/:id — pedido de visitante, com a chave no cabeçalho X-Chave-Pedido
+   (link do e-mail / da tela de confirmação). Sem a chave certa responde 404, igual a pedido que não
+   existe: não revela quais números de pedido existem. Só os campos que a página do pedido mostra. */
+const CAMPOS_PEDIDO_VISITANTE = [
+  'id', 'status', 'created_at', 'customer_name', 'delivery_type', 'cep', 'address', 'number', 'neighborhood',
+  'complement', 'city', 'state', 'payment_method', 'payment_status', 'payment_mp_status', 'payment_review',
+  'payment_external_id', 'pix_expires_at', 'subtotal', 'delivery_fee', 'shipping_amount', 'shipping_service',
+  'total', 'coupon_code', 'coupon_discount', 'tracking_code', 'tracking_url', 'pickup_code', 'cancel_reason', 'items'
+];
+
+export async function getGuestOrder(req, res) {
+  const naoEncontrado = () => res.status(404).json({ message: 'Pedido não encontrado.' });
+  try {
+    const id = String(req.params.id || '');
+    if (!/^\d{1,9}$/.test(id)) return naoEncontrado();
+    const chave = chaveDaRequisicao(req);
+    if (!chave) return naoEncontrado();
+
+    const result = await pool.query(`
+      SELECT o.*,
+        COALESCE(
+          json_agg(
+            CASE WHEN oi.id IS NOT NULL THEN
+              json_build_object(
+                'id', oi.id, 'order_id', oi.order_id, 'product_id', oi.product_id,
+                'kit_id', oi.kit_id, 'item_name', oi.item_name, 'unit_price', oi.unit_price,
+                'quantity', oi.quantity, 'total', oi.total
+              )
+            END
+          ) FILTER (WHERE oi.id IS NOT NULL),
+          '[]'
+        ) as items
+      FROM orders o
+      LEFT JOIN order_items oi ON oi.order_id = o.id
+      WHERE o.id = $1 AND o.user_id IS NULL AND o.guest_access_nonce IS NOT NULL
+      GROUP BY o.id
+    `, [Number(id)]);
+
+    const order = result.rows[0];
+    if (!order || !chaveConfere(order, chave)) return naoEncontrado();
+
+    const resposta = {};
+    for (const campo of CAMPOS_PEDIDO_VISITANTE) resposta[campo] = order[campo];
+    resposta.visitante = true;
+    res.set('Cache-Control', 'no-store');
+    res.json(resposta);
+  } catch (err) {
+    console.error('Erro ao buscar pedido de visitante:', err);
     res.status(500).json({ message: 'Erro ao buscar pedido.' });
   }
 }

@@ -231,6 +231,160 @@ var API_BASE_URL = (function () {
   }
 })();
 
+/* ===== API dormindo (Render) =====
+   No plano grátis do Render a API dorme depois de 15 minutos sem visitas e leva cerca de um minuto para
+   acordar. Para a primeira visita não virar uma tela vazia:
+   1. acordarApi: assim que a página abre, um pedido leve (/api/health) já acorda a API, antes mesmo de a
+      parte da página que usa o catálogo pedir alguma coisa (no máximo um a cada 4 minutos por aba);
+   2. buscarCatalogo(url): para LEITURAS do catálogo (GET). Se a API cair no meio do caminho (sem rede,
+      502/503/504 enquanto acorda), tenta de novo sozinha por até 90 segundos, esperando 1, 2, 4, 8 s...
+      Depois de 3,5 s sem resposta aparece um aviso discreto "Carregando a loja..." no rodapé da tela,
+      que some quando as respostas chegam. Nunca usar para pedido, pagamento, login ou admin;
+   3. htmlTentarDeNovo(mensagem): mensagem com o botão "Tentar de novo" (recarrega a página), para quando
+      nem as novas tentativas resolveram. */
+(function () {
+  var REPETIR_STATUS = [502, 503, 504];
+  var PRAZO_MS = 90000;
+  var AVISO_APOS_MS = 3500;
+  var pendentes = 0;
+  var timerAviso = null;
+  var aviso = null;
+
+  function agendar(fn, ms) { return setTimeout(fn, ms); }
+
+  function instalarEstilo() {
+    if (typeof document === 'undefined' || !document || !document.head || document.getElementById('estilo-api-acordando')) return;
+    var estilo = document.createElement('style');
+    estilo.id = 'estilo-api-acordando';
+    estilo.textContent =
+      '.aviso-api-acordando{position:fixed;left:50%;bottom:16px;transform:translateX(-50%);z-index:10000;' +
+      'display:flex;align-items:center;gap:10px;max-width:calc(100% - 32px);box-sizing:border-box;' +
+      'padding:10px 16px;border-radius:999px;background:#fff;color:#3a2a1a;border:1px solid #e8dccb;' +
+      'box-shadow:0 4px 18px rgba(0,0,0,.12);font:500 14px/1.35 Poppins,system-ui,sans-serif}' +
+      '.aviso-api-acordando .roda{flex:0 0 auto;width:16px;height:16px;border-radius:50%;' +
+      'border:2px solid #e8dccb;border-top-color:#a61f1f;animation:girar-api-acordando .8s linear infinite}' +
+      '@keyframes girar-api-acordando{to{transform:rotate(360deg)}}' +
+      '@media (prefers-reduced-motion:reduce){.aviso-api-acordando .roda{animation:none}}' +
+      // celular: encostado à esquerda, sem cobrir o botão do WhatsApp (canto direito)
+      '@media (max-width:600px){.aviso-api-acordando{left:12px;right:84px;transform:none;' +
+      'border-radius:14px;padding:8px 12px;font-size:13px}}' +
+      '.tentar-de-novo{grid-column:1/-1;text-align:center;padding:24px 16px}' +
+      '.tentar-de-novo p{margin:0 0 12px}' +
+      '.btn-tentar-de-novo{cursor:pointer;padding:10px 22px;border-radius:8px;border:0;background:#a61f1f;' +
+      'color:#fff;font:600 15px/1.2 Poppins,system-ui,sans-serif}' +
+      '.btn-tentar-de-novo:focus-visible{outline:3px solid #f3b33d;outline-offset:2px}';
+    document.head.appendChild(estilo);
+  }
+
+  function mostrarAviso() {
+    timerAviso = null;
+    if (pendentes <= 0 || typeof document === 'undefined' || !document || !document.body) return;
+    instalarEstilo();
+    if (!aviso) {
+      aviso = document.createElement('div');
+      aviso.className = 'aviso-api-acordando';
+      aviso.setAttribute('role', 'status');
+      aviso.setAttribute('aria-live', 'polite');
+      aviso.innerHTML = '<span class="roda" aria-hidden="true"></span>' +
+        '<span>Carregando a loja&hellip; na primeira visita pode levar alguns segundos.</span>';
+    }
+    if (!aviso.parentNode) document.body.appendChild(aviso);
+  }
+
+  function esconderAviso() {
+    if (timerAviso) { clearTimeout(timerAviso); timerAviso = null; }
+    if (aviso && aviso.parentNode) aviso.parentNode.removeChild(aviso);
+  }
+
+  function comecou() {
+    pendentes++;
+    if (!timerAviso && !(aviso && aviso.parentNode)) timerAviso = agendar(mostrarAviso, AVISO_APOS_MS);
+  }
+
+  function terminou() {
+    pendentes = Math.max(0, pendentes - 1);
+    if (pendentes === 0) esconderAviso();
+  }
+
+  window.buscarCatalogo = function (url, opcoes) {
+    var metodo = String((opcoes && opcoes.method) || 'GET').toUpperCase();
+    if (metodo !== 'GET' && metodo !== 'HEAD') return fetch(url, opcoes); // escrita nunca repete
+    var inicio = Date.now();
+    var tentativa = 0;
+
+    function esperarETentar() {
+      tentativa++;
+      var espera = Math.min(1000 * Math.pow(2, tentativa - 1), 8000);
+      return new Promise(function (pronto) { agendar(pronto, espera); }).then(tentar);
+    }
+
+    function tentar() {
+      return fetch(url, opcoes).then(function (resposta) {
+        if (REPETIR_STATUS.indexOf(resposta.status) !== -1 && Date.now() - inicio < PRAZO_MS) return esperarETentar();
+        return resposta;
+      }, function (erro) {
+        if (Date.now() - inicio < PRAZO_MS) return esperarETentar();
+        throw erro;
+      });
+    }
+
+    comecou();
+    return tentar().then(
+      function (resposta) { terminou(); return resposta; },
+      function (erro) { terminou(); throw erro; }
+    );
+  };
+
+  window.htmlTentarDeNovo = function (mensagem) {
+    instalarEstilo();
+    var texto = String(mensagem || 'Não foi possível carregar agora.')
+      .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+    return '<div class="tentar-de-novo"><p>' + texto + '</p>' +
+      '<button type="button" class="btn-tentar-de-novo" data-acao="recarregar-pagina">Tentar de novo</button></div>';
+  };
+
+  // botão "Tentar de novo" (sem onclick no HTML: funciona com a CSP sem 'unsafe-inline')
+  if (typeof document !== 'undefined' && document && document.addEventListener) {
+    document.addEventListener('click', function (e) {
+      var alvo = e.target && e.target.closest ? e.target.closest('[data-acao="recarregar-pagina"]') : null;
+      if (!alvo) return;
+      e.preventDefault();
+      window.location.reload();
+    });
+  }
+
+  function acordarApi() {
+    var base = String(window.API_BASE_URL || '');
+    if (!/^https?:\/\//.test(base)) return;
+    try {
+      var ultimo = Number(window.sessionStorage.getItem('csp_api_acordada') || 0);
+      if (Date.now() - ultimo < 4 * 60 * 1000) return;
+      window.sessionStorage.setItem('csp_api_acordada', String(Date.now()));
+    } catch (e) { /* sem sessionStorage: acorda mesmo assim */ }
+    try {
+      // no-cors: só precisa chegar à API (resposta opaca, sem aviso de CORS no console)
+      fetch(base + '/api/health', { mode: 'no-cors', cache: 'no-store', credentials: 'omit' }).catch(function () {});
+    } catch (e) { /* navegador sem fetch: segue sem acordar */ }
+  }
+
+  function preconectar() {
+    try {
+      var origem = String(window.API_BASE_URL || '').replace(/^(https?:\/\/[^\/]+).*$/, '$1');
+      if (!/^https:\/\//.test(origem) || !document.head || document.querySelector('link[rel="preconnect"][href="' + origem + '"]')) return;
+      var link = document.createElement('link');
+      link.rel = 'preconnect';
+      link.href = origem;
+      link.crossOrigin = 'anonymous';
+      document.head.appendChild(link);
+    } catch (e) { /* sem preconnect: só fica um pouco mais lento */ }
+  }
+
+  if (typeof document !== 'undefined' && document) {
+    preconectar();
+    acordarApi();
+  }
+})();
+
 /* ===== Endereços das páginas de produto e de kit =====
    Endereço amigável: /produto/<slug> e /kit/<slug>. Na Vercel (produção e previews *.vercel.app), os
    rewrites do vercel.json servem neles as páginas de detalhe, que leem o slug do caminho.
@@ -264,6 +418,28 @@ function linkProduto(produto) {
 
 function linkKit(kit) {
   return caminhoDetalhe('kit', kit, window.ROTAS_AMIGAVEIS);
+}
+
+/* Endereço antigo na barra do navegador: o admin trocou o endereço do produto/kit e alguém abriu o link
+   antigo (anúncio, story, Google). A API acha o item pelo histórico de endereços e a barra passa a mostrar
+   o endereço atual, sem recarregar a página: quem copiar ou compartilhar já leva o novo. O canonical
+   (seo.js) também aponta para o atual. Só age nos endereços amigáveis (/produto/..., /kit/...). */
+function atualizarEnderecoNaBarra(tipo, item) {
+  try {
+    if (!item || !window.history || typeof window.history.replaceState !== 'function') return false;
+    var prefixo = tipo === 'kit' ? '/kit/' : '/produto/';
+    var caminho = String((window.location && window.location.pathname) || '');
+    if (caminho.indexOf(prefixo) !== 0) return false;
+    var novo = caminhoDetalhe(tipo, item, window.ROTAS_AMIGAVEIS);
+    if (novo.indexOf(prefixo) !== 0) return false; // sem slug limpo: deixa como está
+    var atual = caminho.replace(/\/+$/, '');
+    try { atual = decodeURIComponent(atual); } catch (e) { /* mantém como veio */ }
+    if (atual === novo) return false;
+    window.history.replaceState(window.history.state, '', novo + (window.location.search || '') + (window.location.hash || ''));
+    return true;
+  } catch (e) {
+    return false;
+  }
 }
 
 /* ===== Fotos no tamanho de cada lugar (Cloudinary) =====

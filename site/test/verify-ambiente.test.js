@@ -103,6 +103,19 @@ function carregar(host, { apiTeste = '', protocolo = 'https:', semConfig = false
   ctx.window = ctx;
   vm.createContext(ctx);
   if (!semConfig) vm.runInContext(codigo, ctx);
+  // efeitos do bloco "API dormindo" do config.js (pedido que acorda a API, preconnect e o ouvinte do
+  // botão "Tentar de novo") são conferidos em verify-api-acordando.test.js; aqui ficam de fora para
+  // este arquivo olhar só o bloco de ambientes
+  for (let i = chamadasFetch.length - 1; i >= 0; i--) {
+    if (/\/api\/health$/.test(String(chamadasFetch[i].entrada))) chamadasFetch.splice(i, 1);
+  }
+  for (let i = document.ouvintes.length - 1; i >= 0; i--) {
+    if (document.ouvintes[i].tipo === 'click') document.ouvintes.splice(i, 1);
+  }
+  for (let i = document.criados.length - 1; i >= 0; i--) {
+    if (document.criados[i].tagName === 'LINK' && document.criados[i].rel === 'preconnect') document.criados.splice(i, 1);
+  }
+  document.head.filhos = document.head.filhos.filter((n) => !(n.tagName === 'LINK' && n.rel === 'preconnect'));
   const rodarTimers = () => { while (timers.length) timers.shift()(); };
   return { ctx, document, chamadasFetch, beacons, avisos, fetchOriginal, sendBeaconOriginal, Xhr, xhrOpen, xhrSend, rodarTimers };
 }

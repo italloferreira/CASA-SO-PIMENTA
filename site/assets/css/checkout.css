@@ -1786,3 +1786,10 @@ footer p { font-size: 15px; color: var(--cor-footer-texto);}
       max-width: 22%;
     }
 }
+
+/* compra sem conta: link "Acompanhar pedido" na confirmação e aviso no topo da identificação */
+.confirmacao-acompanhar { margin: 24px auto 8px; max-width: 460px; text-align: center; }
+.confirmacao-acompanhar .btn-acompanhar { display: inline-block; padding: 12px 28px; background: var(--cor-vermelho-primario, #a61f1f); color: var(--cor-branco, #fff); border-radius: 8px; text-decoration: none; font-weight: 600; }
+.confirmacao-acompanhar p { margin-top: 10px; font-size: 13px; color: var(--cor-cinza-texto-secundario, #666); }
+.checkout-visitante { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
+.checkout-visitante a { color: var(--cor-vermelho-primario, #a61f1f); font-weight: 600; text-decoration: underline; }
