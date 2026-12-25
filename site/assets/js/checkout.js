@@ -1067,6 +1067,20 @@ function pedidoReaproveitavel(payload) {
   return !!(pedidoCriado && pedidoCriado.assinatura === JSON.stringify(payload));
 }
 
+function mostrarAvisoPrecos() {
+  if (typeof window.htmlAvisoPrecos !== 'function') return;
+  var html = window.htmlAvisoPrecos();
+  if (!html) return;
+  var aviso = document.getElementById('checkoutAvisoPreco');
+  if (!aviso) {
+    aviso = document.createElement('div');
+    aviso.id = 'checkoutAvisoPreco';
+    var form = document.getElementById('checkoutForm');
+    if (form) form.insertBefore(aviso, form.firstChild);
+  }
+  aviso.innerHTML = html;
+}
+
 function avisarItensRemovidos(itensRemovidos) {
   if (itensRemovidos <= 0) return;
   var aviso = document.getElementById('checkoutAvisoIndisponivel');
@@ -1763,7 +1777,11 @@ document.addEventListener('DOMContentLoaded', function () {
   rastrearInicioCheckout();
   inicializarMercadoPago();
   if (typeof window.carregarDisponibilidade === 'function') {
-    window.carregarDisponibilidade();
+    // preço ou estoque mudou desde que o item foi para o carrinho: o resumo passa a mostrar o valor cobrado
+    window.carregarDisponibilidade(function () {
+      atualizarResumo();
+      mostrarAvisoPrecos();
+    });
   }
 
   var cpfInput = document.getElementById('inputCpf');

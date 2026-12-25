@@ -33,31 +33,47 @@ function caminhoCanonico(item) {
   return caminho + '?id=' + encodeURIComponent(item.id);
 }
 
-/* item: { tipo: 'produto' | 'kit', id, slug, nome, descricao, preco, estoque, imagens[], categoria } */
-window.aplicarSeoItem = function (item) {
+/* Dados de SEO de um produto/kit vindo da API (mesmos campos que /api/products/:id e /api/kits/:id devolvem).
+   Usados pelas páginas de detalhe e pelo gerador de páginas prontas (scripts/gerar-paginas.mjs), que roda
+   este mesmo arquivo: a página pronta e a página montada no navegador têm as mesmas etiquetas. */
+window.itemSeoDoProduto = function (produto) {
+  var imagens = (produto.images && produto.images.length) ? produto.images : [produto.image_url];
+  return {
+    tipo: 'produto',
+    id: produto.id,
+    slug: produto.slug,
+    nome: produto.name,
+    descricao: produto.description,
+    preco: produto.compare_price || produto.price,
+    estoque: !!produto.stock,
+    imagens: imagens,
+    categoria: produto.category_name
+  };
+};
+
+window.itemSeoDoKit = function (kit) {
+  return {
+    tipo: 'kit',
+    id: kit.id,
+    slug: kit.slug,
+    nome: kit.name,
+    descricao: kit.description,
+    preco: kit.price,
+    estoque: !!kit.stock,
+    imagens: [kit.image_url],
+    categoria: 'Kits'
+  };
+};
+
+/* item: { tipo: 'produto' | 'kit', id, slug, nome, descricao, preco, estoque, imagens[], categoria }
+   -> { url, titulo, descricao, imagens[], jsonld } (sem mexer na página) */
+window.dadosSeoItem = function (item) {
   var url = SITE_URL + caminhoCanonico(item);
   var titulo = item.nome + ' | Casa Só Pimenta';
   var descricao = resumo(item.descricao, 155) ||
     resumo(item.nome + (item.categoria ? ' (' + item.categoria + ')' : '') + '. Compre online na Casa Só Pimenta, loja do Mercado Central de BH desde 2005.', 155);
   var imagens = (item.imagens || []).filter(Boolean).map(urlAbsoluta);
   if (!imagens.length) imagens = [urlAbsoluta(null)];
-
-  document.title = titulo;
-  setMeta('name', 'description', descricao);
-  setMeta('property', 'og:type', 'product');
-  setMeta('property', 'og:title', titulo);
-  setMeta('property', 'og:description', descricao);
-  setMeta('property', 'og:url', url);
-  setMeta('property', 'og:image', imagens[0]);
-
-  var canonical = document.head.querySelector('link[rel="canonical"]');
-  if (!canonical) {
-    canonical = document.createElement('link');
-    canonical.rel = 'canonical';
-    document.head.appendChild(canonical);
-  }
-  canonical.href = url;
-
   var dados = {
     '@context': 'https://schema.org',
     '@type': 'Product',
@@ -77,6 +93,35 @@ window.aplicarSeoItem = function (item) {
   };
   if (item.categoria) dados.category = item.categoria;
 
+  return { url: url, titulo: titulo, descricao: descricao, imagens: imagens, jsonld: dados };
+};
+
+var viewItemEnviado = {}; // a página pode ser desenhada duas vezes (página pronta e depois a API): o evento sai uma vez
+
+window.aplicarSeoItem = function (item) {
+  var d = window.dadosSeoItem(item);
+  var url = d.url;
+  var titulo = d.titulo;
+  var descricao = d.descricao;
+  var imagens = d.imagens;
+  var dados = d.jsonld;
+
+  document.title = titulo;
+  setMeta('name', 'description', descricao);
+  setMeta('property', 'og:type', 'product');
+  setMeta('property', 'og:title', titulo);
+  setMeta('property', 'og:description', descricao);
+  setMeta('property', 'og:url', url);
+  setMeta('property', 'og:image', imagens[0]);
+
+  var canonical = document.head.querySelector('link[rel="canonical"]');
+  if (!canonical) {
+    canonical = document.createElement('link');
+    canonical.rel = 'canonical';
+    document.head.appendChild(canonical);
+  }
+  canonical.href = url;
+
   var script = document.getElementById('seo-jsonld');
   if (!script) {
     script = document.createElement('script');
@@ -87,6 +132,9 @@ window.aplicarSeoItem = function (item) {
   script.textContent = JSON.stringify(dados);
 
   // pixels: ViewContent / view_item (o rastreamento.js só envia com o consentimento do visitante)
+  var chaveEvento = item.tipo + ':' + item.id;
+  if (viewItemEnviado[chaveEvento]) return;
+  viewItemEnviado[chaveEvento] = true;
   if (typeof window.rastrear === 'function') {
     window.rastrear('view_item', {
       itens: [{ id: item.id, tipo: item.tipo, nome: item.nome, preco: item.preco, quantidade: 1, categoria: item.categoria }]

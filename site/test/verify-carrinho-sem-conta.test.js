@@ -35,7 +35,7 @@ function el(id) {
   };
 }
 
-function montar({ carrinho = [KIT, MOLHO], logado = false, cepSalvo = null, frete = FRETE_OK, statusFrete = 200 } = {}) {
+function montar({ carrinho = [KIT, MOLHO], logado = false, cepSalvo = null, frete = FRETE_OK, statusFrete = 200, disponibilidade = null } = {}) {
   const armazenamento = new Map([['carrinho', JSON.stringify(carrinho)]]);
   if (logado) armazenamento.set('csp_admin_user', JSON.stringify({ name: 'Ana', token: 'tk' }));
   if (cepSalvo) armazenamento.set('csp_cep', cepSalvo);
@@ -70,8 +70,9 @@ function montar({ carrinho = [KIT, MOLHO], logado = false, cepSalvo = null, fret
       if (url.includes('calculate-shipping')) {
         return Promise.resolve({ ok: statusFrete === 200, status: statusFrete, json: () => Promise.resolve(frete) });
       }
-      // disponibilidade: tudo disponível
-      return Promise.resolve({ ok: true, json: () => Promise.resolve({ 3: { stock: true, is_active: 1 }, 7: { stock: true, is_active: 1 } }) });
+      // disponibilidade: tudo disponível (ou a do teste)
+      const d = disponibilidade || { produto: { 7: { stock: true, is_active: 1 } }, kit: { 3: { stock: true, is_active: 1 } } };
+      return Promise.resolve({ ok: true, json: () => Promise.resolve(url.includes('/api/kits/status') ? d.kit : d.produto) });
     }
   };
   ctx.window = ctx;
@@ -157,4 +158,30 @@ test('frete no carrinho: CEP já guardado vem preenchido e calcula ao abrir; mud
   await tick();
   assert.equal(c.frete().length, 2, 'peso mudou: nova cotação');
   assert.deepEqual(JSON.parse(JSON.stringify(c.frete()[1].corpo.cart[0])), { product_id: null, kit_id: 3, quantity: 2 });
+});
+
+test('preço mudou desde que foi para o carrinho: o carrinho passa a mostrar o preço atual e avisa', async () => {
+  const c = montar({ disponibilidade: {
+    produto: { 7: { stock: true, is_active: 1, preco: 20 } },
+    kit: { 3: { stock: true, is_active: 1, preco: 109.9 } }
+  } });
+  let chamou = false;
+  c.ctx.carregarDisponibilidade(() => { chamou = true; });
+  await tick();
+  assert.ok(chamou);
+  const carrinho = JSON.parse(c.armazenamento.get('carrinho'));
+  assert.equal(carrinho.find((i) => i.id === '3').valor, '109.90', 'kit com o preço atual');
+  assert.equal(carrinho.find((i) => i.id === '7').valor, '20', 'preço igual: não mexe');
+  c.ctx.renderizarCarrinho();
+  assert.match(c.fixos.produtoCarrinho.innerHTML, /O preço de <strong>Kit de Natal<\/strong> mudou de R\$ 99,90 para R\$ 109,90/);
+  assert.equal(c.fixos.totalCarrinho.textContent, 'R$ 149,90');
+});
+
+test('servidor antigo (sem preço na conferência): o carrinho não mexe nos valores', async () => {
+  const c = montar();
+  c.ctx.carregarDisponibilidade(() => {});
+  await tick();
+  assert.equal(JSON.parse(c.armazenamento.get('carrinho')).find((i) => i.id === '3').valor, '99.90');
+  c.ctx.renderizarCarrinho();
+  assert.ok(!/aviso-preco-atualizado/.test(c.fixos.produtoCarrinho.innerHTML));
 });

@@ -198,7 +198,7 @@ document.addEventListener('DOMContentLoaded', function () {
     if (typeof atualizarEnderecoNaBarra === 'function') atualizarEnderecoNaBarra('produto', produto);
 
     if (window.aplicarSeoItem) {
-      window.aplicarSeoItem({
+      window.aplicarSeoItem(window.itemSeoDoProduto ? window.itemSeoDoProduto(produto) : {
         tipo: 'produto',
         id: produto.id,
         slug: produto.slug,
@@ -332,17 +332,24 @@ document.addEventListener('DOMContentLoaded', function () {
     }
   } catch (e) { /* segue para o fetch */ }
 
-  // até a resposta chegar, o container mostra o skeleton que já vem no HTML
+  // página pronta (gerada na publicação): desenha na hora com os dados que vieram dentro da página;
+  // a API confere em seguida e só redesenha se mudou algo que o cliente vê (preço, estoque, fotos...)
+  var pronto = typeof window.itemPronto === 'function' ? window.itemPronto('produto', produtoId) : null;
+  if (pronto && !produtoValido(pronto)) pronto = null;
+  if (pronto) renderizarProduto(pronto);
+
+  // até a resposta chegar, o container mostra o skeleton que já vem no HTML (ou a página pronta)
   buscarProduto(produtoId)
     .then(function (produto) {
       try {
         localStorage.setItem(chaveCache, JSON.stringify(produto));
         localStorage.setItem(chaveTempo, String(tempoAgora));
       } catch (e) { /* sem espaço no localStorage: fica sem cache */ }
-      renderizarProduto(produto);
+      if (!pronto || window.mudouParaOCliente(pronto, produto)) renderizarProduto(produto);
     })
     .catch(function (erro) {
       if (erro && erro.message === 'produto-inexistente') produtoNaoEncontrado(container);
+      else if (pronto) return; // API fora do ar: fica a página pronta (o checkout confere preço e estoque)
       else container.innerHTML = typeof htmlTentarDeNovo === 'function'
         ? htmlTentarDeNovo('Não foi possível carregar o produto.')
         : '<p class="erro-produto">Não foi possível carregar o produto.</p>';

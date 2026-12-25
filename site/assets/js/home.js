@@ -64,8 +64,24 @@ function lerCacheHome(chave) {
   }
 }
 
+/* Página pronta (scripts/gerar-paginas.mjs): a home publicada traz o catálogo do momento da publicação em
+   <script type="application/json" id="catalogo-pronto">{"gerado_em": ..., "dados": {"home_kits": ..., ...}}.
+   Para quem chega pela primeira vez (sem catálogo guardado), ele faz o papel do "último catálogo visto":
+   aparece na hora e a API confere em seguida. */
+function lerProntoHome(chave) {
+  try {
+    var el = document.getElementById ? document.getElementById('catalogo-pronto') : null;
+    if (!el) return null;
+    var pronto = JSON.parse(el.textContent || 'null');
+    if (!pronto || !pronto.dados || pronto.dados[chave] === undefined || pronto.dados[chave] === null) return null;
+    return { texto: JSON.stringify(pronto.dados[chave]), dados: pronto.dados[chave], fresco: false };
+  } catch (e) {
+    return null;
+  }
+}
+
 function carregarDados(chave, url, callback) {
-  var cache = lerCacheHome(chave);
+  var cache = lerCacheHome(chave) || lerProntoHome(chave);
   if (cache) {
     callback(cache.dados);
     if (cache.fresco) return;
